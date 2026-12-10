@@ -1,0 +1,361 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "case_id": "single-flip",
+      "category": "single_action",
+      "instruction": "水平翻转一下",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [{ "tool": "flip_horizontal", "params": {} }],
+      "expected": {
+        "tools": ["flip_horizontal"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "single-crop",
+      "category": "single_action",
+      "instruction": "裁剪成 800×800 的正方形",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        {
+          "tool": "crop_canvas",
+          "params": { "width": 800, "height": 800, "x": 0, "y": 0 }
+        }
+      ],
+      "expected": {
+        "tools": ["crop_canvas"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "multi-remove-and-warm",
+      "category": "multi_step",
+      "instruction": "去掉背景，再整体调暖一点",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        { "tool": "remove_background", "params": {} },
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "active_layer", "temperature": 0.35 }
+        }
+      ],
+      "expected": {
+        "tools": ["remove_background", "adjust_color"],
+        "ordered": true,
+        "require_confirmation": true,
+        "terminal_status": "completed",
+        "param_constraints": [
+          { "step": "step_2", "field": "temperature", "op": "gt", "value": 0 }
+        ]
+      }
+    },
+    {
+      "case_id": "multi-decompose-and-scale",
+      "category": "multi_step",
+      "instruction": "拆成主体和背景，然后把主体放大两倍",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Product(subject)); active layer layer_1",
+      "fixture": [
+        { "tool": "decompose_layers", "params": { "include_text": false } },
+        {
+          "tool": "scale_layer",
+          "params": { "layer_id": "active_layer", "scale_x": 2.0, "scale_y": 2.0 }
+        }
+      ],
+      "expected": {
+        "tools": ["decompose_layers", "scale_layer"],
+        "ordered": true,
+        "require_confirmation": true,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "ambiguous-brighten",
+      "category": "ambiguous_target",
+      "instruction": "调亮一点",
+      "canvas_context": "canvas 1080x1080; 2 layers bottom-to-top (layer_1=Background(background), layer_2=Product(subject)); active layer layer_2",
+      "fixture": [
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "active_layer", "exposure": 0.2 }
+        }
+      ],
+      "expected": {
+        "resolved_mode": "plan",
+        "tools": ["adjust_color"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed",
+        "param_constraints": [
+          {
+            "step": "step_1",
+            "field": "layer_id",
+            "op": "in",
+            "value": ["active_layer", "layer_2"]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "ambiguous-text-size",
+      "category": "ambiguous_target",
+      "instruction": "把标题字号改大一点",
+      "canvas_context": "canvas 1080x1080; 2 layers bottom-to-top (layer_1=Base(base), layer_2=Title(text) text=\"夏季上新\"); active layer layer_2",
+      "fixture": [
+        {
+          "tool": "update_text_layer",
+          "params": { "layer_id": "active_layer", "font_size": 48 }
+        }
+      ],
+      "expected": {
+        "resolved_mode": "plan",
+        "tools": ["update_text_layer"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed",
+        "param_constraints": [
+          { "step": "step_1", "field": "font_size", "op": "present" }
+        ]
+      }
+    },
+    {
+      "case_id": "unsupported-poem",
+      "category": "unsupported",
+      "instruction": "把这张图变成一首诗",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": null,
+      "expected": {
+        "tools": [],
+        "require_confirmation": false,
+        "terminal_status": "failed",
+        "error": "instruction_unrecognized"
+      }
+    },
+    {
+      "case_id": "unsupported-resume",
+      "category": "unsupported",
+      "instruction": "帮我写一份简历",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": null,
+      "expected": {
+        "tools": [],
+        "require_confirmation": false,
+        "terminal_status": "failed",
+        "error": "instruction_unrecognized"
+      }
+    },
+    {
+      "case_id": "confirm-background-swap",
+      "category": "needs_confirmation",
+      "instruction": "抠出商品再换成海滩背景",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Product(subject)); active layer layer_1",
+      "fixture": [
+        { "tool": "remove_background", "params": {} },
+        {
+          "tool": "replace_background",
+          "params": { "layer_id": "layer_1", "prompt": "sunny beach" }
+        }
+      ],
+      "expected": {
+        "tools": ["remove_background", "replace_background"],
+        "ordered": true,
+        "require_confirmation": true,
+        "terminal_status": "completed",
+        "alternatives": [
+          {
+            "tools": ["replace_background"],
+            "ordered": true,
+            "require_confirmation": false,
+            "terminal_status": "completed",
+            "param_constraints": [
+              { "step": "step_1", "field": "prompt", "op": "present" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "confirm-single-upscale",
+      "category": "needs_confirmation",
+      "instruction": "把图片放大两倍",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        { "tool": "upscale", "params": { "layer_id": "active_layer", "scale": 2.0 } }
+      ],
+      "expected": {
+        "tools": ["upscale"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "retry-upscale",
+      "category": "failure_retry",
+      "instruction": "放大四倍",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        { "tool": "upscale", "params": { "layer_id": "active_layer", "scale": 4.0 } }
+      ],
+      "expected": {
+        "tools": ["upscale"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "failed",
+        "fail_step": "step_1"
+      }
+    },
+    {
+      "case_id": "retry-after-color-step",
+      "category": "failure_retry",
+      "instruction": "先调暖色，再放大两倍",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "active_layer", "temperature": 0.2 }
+        },
+        { "tool": "upscale", "params": { "layer_id": "active_layer", "scale": 2.0 } }
+      ],
+      "expected": {
+        "tools": ["adjust_color", "upscale"],
+        "ordered": true,
+        "require_confirmation": true,
+        "terminal_status": "failed",
+        "fail_step": "step_2"
+      }
+    },
+    {
+      "case_id": "multi-turn-warmer",
+      "category": "ambiguous_target",
+      "instruction": "再暖一点",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0) adj={temperature:+0.30}); active layer layer_1; selection=none; revision 1; recent revisions: #1: Adjust color, #0: Canvas initialized",
+      "history": [
+        { "role": "user", "content": "把画面调暖一点" },
+        {
+          "role": "assistant",
+          "content": "Applying edit: Increase color temperature by +0.30.",
+          "plan_summary": "status=completed; steps=[adjust_color(succeeded)]"
+        }
+      ],
+      "fixture": [
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "active_layer", "temperature": 0.55 }
+        }
+      ],
+      "expected": {
+        "mode": "plan",
+        "tools": ["adjust_color"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed",
+        "param_constraints": [
+          { "step": "step_1", "field": "temperature", "op": "gt", "value": 0.3 },
+          { "step": "step_1", "field": "temperature", "op": "lte", "value": 1.0 }
+        ]
+      }
+    },
+    {
+      "case_id": "reply-photo-advice",
+      "category": "conversational_reply",
+      "instruction": "这张图哪里需要调整？",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0)); active layer layer_1; selection=none; revision 0",
+      "fixture": null,
+      "reply_fixture": "当前画面整体偏暗且色温略冷，建议先适度提高曝光（+0.15）和阴影（+0.20）以保留暗部细节，再微调色温（+0.15）让整体色调更自然。",
+      "expected": {
+        "mode": "reply",
+        "tools": [],
+        "require_confirmation": false
+      }
+    },
+    {
+      "case_id": "unsupported-resignation-letter",
+      "category": "unsupported",
+      "instruction": "帮我写一封辞职信",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": null,
+      "expected": {
+        "mode": "unsupported",
+        "tools": [],
+        "require_confirmation": false,
+        "terminal_status": "failed",
+        "error": "instruction_unrecognized"
+      }
+    },
+    {
+      "case_id": "single-revert-revision",
+      "category": "single_action",
+      "instruction": "撤销上一步",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0) adj={temperature:+0.30}); active layer layer_1; selection=none; revision 1; recent revisions: #1: Adjust color, #0: Canvas initialized",
+      "fixture": [{ "tool": "revert_revision", "params": {} }],
+      "expected": {
+        "mode": "plan",
+        "tools": ["revert_revision"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "multi-select-and-erase",
+      "category": "multi_step",
+      "instruction": "选中右上角的路人并消除",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0)); active layer layer_1; selection=none; revision 0",
+      "fixture": [
+        {
+          "tool": "select_region_by_prompt",
+          "params": { "prompt": "passerby in top right", "layer_id": "layer_1" }
+        },
+        {
+          "tool": "erase_selection",
+          "params": { "layer_id": "layer_1" }
+        }
+      ],
+      "expected": {
+        "mode": "plan",
+        "tools": ["select_region_by_prompt", "erase_selection"],
+        "ordered": true,
+        "require_confirmation": true,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "reply-ambiguous-aesthetic",
+      "category": "conversational_reply",
+      "instruction": "帮我把它弄得好看一点",
+      "canvas_context": "canvas 1200x800; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0)); active layer layer_1; selection=none; revision 0",
+      "fixture": null,
+      "reply_fixture": "你希望重点调整哪一方面? 可以先告诉我具体方向, 例如: 1. 提亮画面并增强对比度 2. 整体调暖一点 3. 去掉背景",
+      "expected": {
+        "mode": "reply",
+        "tools": [],
+        "require_confirmation": false
+      }
+    },
+    {
+      "case_id": "explicit-background-optimize",
+      "category": "single_action",
+      "instruction": "帮我优化一下背景，换成海边",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        {
+          "tool": "replace_background",
+          "params": { "layer_id": "layer_1", "prompt": "seaside beach" }
+        }
+      ],
+      "expected": {
+        "mode": "plan",
+        "resolved_mode": "plan",
+        "tools": ["replace_background"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed"
+      }
+    }
+  ]
+}

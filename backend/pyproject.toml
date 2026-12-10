@@ -1,0 +1,133 @@
+[project]
+name = "ai-photo-studio-backend"
+version = "0.1.0"
+description = "Commercial-grade AI Photo Editing Agent Backend"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
+    "redis>=5.2.0",
+    "arq>=0.26.1",
+    "langchain-core>=0.3.20",
+    "langchain-openai>=0.2.10",
+    "langgraph>=0.2.50",
+    "pyvips>=2.2.3",
+    "aioboto3>=13.2.0",
+    "aiofiles>=25.1.0",
+    "httpx[http2]>=0.28.0",
+    "prometheus-client>=0.21.0",
+    "bcrypt>=4.2.0",
+    "pyjwt>=2.10.0",
+    "aiosmtplib>=5.1.3",
+    "python-multipart>=0.0.33",
+    "psd-tools>=1.27.0",
+    "pytoshop>=1.2.1",
+    "mcp>=1.2.0",
+    "cryptography>=44.0.0",
+]
+
+[project.optional-dependencies]
+cv = [
+    "rembg",
+    "onnxruntime",
+    "opencv-python-headless",
+    "rapidocr-onnxruntime",
+    "Pillow",
+]
+
+[project.urls]
+Homepage = "https://github.com/JingYao152/AgentPictureFixer"
+Repository = "https://github.com/JingYao152/AgentPictureFixer"
+Issues = "https://github.com/JingYao152/AgentPictureFixer/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+    "pyright>=1.1.389",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py313"
+
+[tool.ruff.lint]
+preview = true  # 必须开启以激活处于 Preview 状态的 DOC (pydoclint) 规则
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort (Google import sorting)
+    "N",        # pep8-naming
+    "D",        # pydocstyle (Google docstrings)
+    "DOC",      # pydoclint (Docstring args/returns/raises match signature)
+    "UP",       # pyupgrade (Enforce Python 3.13 modern syntax: list[str], str | None)
+    "ANN",      # flake8-annotations (Enforce 100% type annotations)
+    "TC",       # flake8-type-checking (Enforce TYPE_CHECKING blocks safely)
+    "TID",      # flake8-tidy-imports (Ban relative imports)
+    "B",        # flake8-bugbear
+    "SIM",      # flake8-simplify
+    "RUF",      # Ruff-specific rules
+]
+ignore = ["undocumented-public-module", "undocumented-public-package"]
+
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-base-classes = [
+    "pydantic.BaseModel",
+    "sqlalchemy.orm.DeclarativeBase",
+]
+runtime-evaluated-decorators = [
+    "fastapi.APIRouter.get",
+    "fastapi.APIRouter.post",
+    "fastapi.APIRouter.put",
+    "fastapi.APIRouter.patch",
+    "fastapi.APIRouter.delete",
+]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Path",
+    "fastapi.Body",
+    "fastapi.Header",
+    "fastapi.Cookie",
+    "fastapi.Security",
+    "fastapi.File",
+    "fastapi.Form",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+combine-as-imports = true
+
+[tool.pyright]
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+reportMissingTypeStubs = false
+reportUnknownMemberType = true
+reportUnknownParameterType = true
+reportUnknownVariableType = true
+extraPaths = ["."]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-m 'not live and not e2e'"
+markers = [
+    "live: calls real external providers; enable with REAL_PROVIDER_SMOKE=1",
+    "e2e: requires running backend, worker, Postgres, and Redis; enable with E2E=1",
+]
+

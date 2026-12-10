@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>AI Photo Studio</title>
+    <script>
+      (() => {
+        const apply = (theme) => {
+          const resolved =
+            theme === "light" || theme === "dark"
+              ? theme
+              : window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.style.colorScheme = resolved;
+        };
+
+        const applyLanguage = (language) => {
+          const preferred = Array.isArray(navigator.languages)
+            ? navigator.languages[0]
+            : navigator.language;
+          const detected = /^zh/i.test(preferred || "") ? "zh-CN" : "en";
+          document.documentElement.lang =
+            language === "zh-CN" || language === "en" ? language : detected;
+        };
+
+        try {
+          const raw = localStorage.getItem("studio.preferences");
+          const stored = raw ? JSON.parse(raw) : null;
+          apply(stored?.state?.theme);
+          applyLanguage(stored?.state?.language);
+        } catch {
+          apply(undefined);
+          applyLanguage(undefined);
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

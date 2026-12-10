@@ -1,0 +1,58 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in AI Photo Studio
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what the bug is.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Steps to reproduce the behavior.
+      placeholder: |
+        1. Start the stack with `just up` (or `just dev-backend` + `just dev-frontend`)
+        2. Go to '...'
+        3. Run '...'
+        4. See error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Backend / FastAPI
+        - ARQ Worker / Vision Provider
+        - Agent Engine (Clarify / ReAct / Plan)
+        - Frontend / Canvas / WebGL2
+        - Docker / Deployment
+        - MCP Server
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python/Node versions, Docker or local setup, and provider mode (mock / budget / performance / custom).
+      placeholder: |
+        - OS: macOS / Ubuntu
+        - Setup: Docker Compose / Local dev
+        - Provider mode: mock / hybrid
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant logs or attach screenshots (redact any API keys or secrets).

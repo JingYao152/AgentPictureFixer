@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0",
+  "default_metrics_url": "http://api:8000/metrics",
+  "tiers": {
+    "smoke": {
+      "description": "Fast CI / local dry-run smoke profile",
+      "workloads": {
+        "sse_connections": 25,
+        "mixed_qps": 20,
+        "async_rps": 5,
+        "batch_size": 4,
+        "duration_seconds": 15,
+        "soak_minutes": 1
+      },
+      "slo": {
+        "redis_pubsub_connections_max": 4,
+        "graceful_drain_seconds_max": 15.0,
+        "reconnect_avalanche_multiplier_max": 2.0,
+        "nginx_worker_connections_errors_max": 0,
+        "api_p99_ms_max": 150.0,
+        "db_pool_timeouts_max": 0,
+        "pat_last_used_writes_per_300s_max": 1,
+        "error_rate_pct_max": 0.1,
+        "eventloop_lag_p99_ms_max": 50.0,
+        "q_io_cloud_wait_p95_ms_max": 500.0,
+        "provider_failover_ms_max": 1000.0,
+        "rss_growth_slope_mb_per_min_max": 0.5,
+        "rss_drift_pct_max": 10.0,
+        "mttr_seconds_max": 45.0,
+        "leaked_quota_slots_max": 0
+      }
+    },
+    "10x": {
+      "description": "10x baseline staging promotion tier",
+      "workloads": {
+        "sse_connections": 500,
+        "mixed_qps": 200,
+        "async_rps": 10,
+        "batch_size": 20,
+        "duration_seconds": 300,
+        "soak_minutes": 30
+      },
+      "slo": {
+        "redis_pubsub_connections_max": 4,
+        "graceful_drain_seconds_max": 15.0,
+        "reconnect_avalanche_multiplier_max": 2.0,
+        "nginx_worker_connections_errors_max": 0,
+        "api_p99_ms_max": 150.0,
+        "db_pool_timeouts_max": 0,
+        "pat_last_used_writes_per_300s_max": 1,
+        "error_rate_pct_max": 0.1,
+        "eventloop_lag_p99_ms_max": 50.0,
+        "q_io_cloud_wait_p95_ms_max": 500.0,
+        "provider_failover_ms_max": 1000.0,
+        "rss_growth_slope_mb_per_min_max": 0.5,
+        "rss_drift_pct_max": 10.0,
+        "mttr_seconds_max": 45.0,
+        "leaked_quota_slots_max": 0
+      }
+    },
+    "50x": {
+      "description": "50x pre-production stress tier",
+      "workloads": {
+        "sse_connections": 2500,
+        "mixed_qps": 1000,
+        "async_rps": 50,
+        "batch_size": 20,
+        "duration_seconds": 600,
+        "soak_minutes": 30
+      },
+      "slo": {
+        "redis_pubsub_connections_max": 4,
+        "graceful_drain_seconds_max": 15.0,
+        "reconnect_avalanche_multiplier_max": 2.0,
+        "nginx_worker_connections_errors_max": 0,
+        "api_p99_ms_max": 150.0,
+        "db_pool_timeouts_max": 0,
+        "pat_last_used_writes_per_300s_max": 1,
+        "error_rate_pct_max": 0.1,
+        "eventloop_lag_p99_ms_max": 50.0,
+        "q_io_cloud_wait_p95_ms_max": 500.0,
+        "provider_failover_ms_max": 1000.0,
+        "rss_growth_slope_mb_per_min_max": 0.5,
+        "rss_drift_pct_max": 10.0,
+        "mttr_seconds_max": 45.0,
+        "leaked_quota_slots_max": 0
+      }
+    },
+    "100x": {
+      "description": "100x production release gate tier",
+      "workloads": {
+        "sse_connections": 5000,
+        "mixed_qps": 2000,
+        "async_rps": 100,
+        "batch_size": 20,
+        "duration_seconds": 900,
+        "soak_minutes": 30
+      },
+      "slo": {
+        "redis_pubsub_connections_max": 4,
+        "graceful_drain_seconds_max": 15.0,
+        "reconnect_avalanche_multiplier_max": 2.0,
+        "nginx_worker_connections_errors_max": 0,
+        "api_p99_ms_max": 150.0,
+        "db_pool_timeouts_max": 0,
+        "pat_last_used_writes_per_300s_max": 1,
+        "error_rate_pct_max": 0.1,
+        "eventloop_lag_p99_ms_max": 50.0,
+        "q_io_cloud_wait_p95_ms_max": 500.0,
+        "provider_failover_ms_max": 1000.0,
+        "rss_growth_slope_mb_per_min_max": 0.5,
+        "rss_drift_pct_max": 10.0,
+        "mttr_seconds_max": 45.0,
+        "leaked_quota_slots_max": 0
+      }
+    }
+  }
+}

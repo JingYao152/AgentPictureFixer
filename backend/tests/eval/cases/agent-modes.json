@@ -1,0 +1,189 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "case_id": "react-iterative-brighten",
+      "category": "react_iterative",
+      "mode": "auto",
+      "instruction": "先提亮一点看看效果，再决定下一步",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "scripted_responses": [
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "layer_1", "exposure": 0.2 }
+        },
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "layer_1", "exposure": 0.35 }
+        },
+        {
+          "text": "已分两步将曝光微调至 +0.35。"
+        }
+      ],
+      "expected": {
+        "mode": "react",
+        "resolved_mode": "react",
+        "max_iterations": 6,
+        "stop_reason": "completed",
+        "tools": ["adjust_color", "adjust_color"],
+        "ordered": true,
+        "require_confirmation": false,
+        "param_constraints": [
+          { "step": "step_1", "field": "exposure", "op": "eq", "value": 0.2 },
+          { "step": "step_2", "field": "exposure", "op": "eq", "value": 0.35 }
+        ]
+      }
+    },
+    {
+      "case_id": "plan-multi-step-routing",
+      "category": "multi_step",
+      "mode": "auto",
+      "instruction": "去掉背景，水平翻转，再调暖一点",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        { "tool": "remove_background", "params": {} },
+        { "tool": "flip_horizontal", "params": {} },
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "active_layer", "temperature": 0.3 }
+        }
+      ],
+      "expected": {
+        "mode": "plan",
+        "resolved_mode": "plan",
+        "tools": ["remove_background", "flip_horizontal", "adjust_color"],
+        "ordered": true,
+        "require_confirmation": true,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "clarify-ambiguous-aesthetic",
+      "category": "clarification",
+      "mode": "auto",
+      "instruction": "帮我把它弄得好看一点",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "expected": {
+        "mode": "clarify",
+        "resolved_mode": "clarify",
+        "stop_reason": "clarification",
+        "tools": [],
+        "require_confirmation": false
+      }
+    },
+    {
+      "case_id": "override-multi-to-react",
+      "category": "react_iterative",
+      "mode": "react",
+      "instruction": "去掉背景并水平翻转",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "scripted_responses": [
+        { "tool": "flip_horizontal", "params": {} },
+        { "tool": "remove_background", "params": {} }
+      ],
+      "expected": {
+        "mode": "react",
+        "resolved_mode": "react",
+        "max_iterations": 2,
+        "stop_reason": "async_handoff",
+        "tools": ["flip_horizontal", "remove_background"],
+        "ordered": true,
+        "require_confirmation": false
+      }
+    },
+    {
+      "case_id": "override-iterative-to-plan",
+      "category": "single_action",
+      "mode": "plan",
+      "instruction": "先提亮一点看看效果，再决定下一步",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "fixture": [
+        {
+          "tool": "adjust_color",
+          "params": { "layer_id": "active_layer", "exposure": 0.2 }
+        }
+      ],
+      "expected": {
+        "mode": "plan",
+        "resolved_mode": "plan",
+        "tools": ["adjust_color"],
+        "ordered": true,
+        "require_confirmation": false,
+        "terminal_status": "completed"
+      }
+    },
+    {
+      "case_id": "react-guardrail-max-iterations",
+      "category": "guardrail",
+      "mode": "react",
+      "instruction": "一步步提亮画面",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "scripted_responses": [
+        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.1 } },
+        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.2 } },
+        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.3 } },
+        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.4 } },
+        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.5 } },
+        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.6 } },
+        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.7 } }
+      ],
+      "expected": {
+        "mode": "react",
+        "resolved_mode": "react",
+        "max_iterations": 6,
+        "stop_reason": "max_iterations",
+        "tools": [
+          "adjust_color",
+          "adjust_color",
+          "adjust_color",
+          "adjust_color",
+          "adjust_color",
+          "adjust_color"
+        ],
+        "ordered": true,
+        "require_confirmation": false
+      }
+    },
+    {
+      "case_id": "react-guardrail-repeated-action",
+      "category": "guardrail",
+      "mode": "react",
+      "instruction": "反复水平翻转",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "scripted_responses": [
+        { "tool": "flip_horizontal", "params": { "layer_id": "layer_1" } },
+        { "tool": "flip_horizontal", "params": { "layer_id": "layer_1" } },
+        { "tool": "flip_horizontal", "params": { "layer_id": "layer_1" } }
+      ],
+      "expected": {
+        "mode": "react",
+        "resolved_mode": "react",
+        "max_iterations": 2,
+        "stop_reason": "repeated_action",
+        "tools": ["flip_horizontal", "flip_horizontal"],
+        "ordered": true,
+        "require_confirmation": false
+      }
+    },
+    {
+      "case_id": "react-async-handoff",
+      "category": "async_handoff",
+      "mode": "react",
+      "instruction": "去掉背景",
+      "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
+      "scripted_responses": [
+        { "tool": "remove_background", "params": {} },
+        { "tool": "flip_horizontal", "params": {} }
+      ],
+      "expected": {
+        "mode": "react",
+        "resolved_mode": "react",
+        "max_iterations": 1,
+        "stop_reason": "async_handoff",
+        "tools": ["remove_background"],
+        "ordered": true,
+        "require_confirmation": false
+      }
+    }
+  ]
+}

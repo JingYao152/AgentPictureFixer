@@ -1,0 +1,20 @@
+schema: spec-driven
+
+context: |
+  Project: Commercial-grade AI Photo Editing Agent & Canvas Studio (Pixelmator Pro & visionOS style).
+  Architecture: Hybrid execution engine.
+    - SYNC_DOCUMENT (<20ms): Crop, flip, rotate, scale, move, layer management, and all 11 color adjustments mutate LayerDocument JSONB in-process. 11-param color adjustments rendered on offscreen WebGL2 Canvas bridged into Konva.
+    - ASYNC_WORKER (1~15s): Text-to-image (FLUX.1, wanx2.1-t2i, Seedream), BiRefNet background removal (MIT licensed), SAM-2 layer decomposition, inpainting (LaMa / FLUX.1 Fill), relighting (IC-Light), outpainting, upscaling. Pluggable BaseVisionProvider.
+  Backend: Python 3.13, FastAPI, SQLAlchemy 2.0 (asyncpg), Alembic, Pydantic v2, ARQ, Redis 7, pyvips (libvips), uv.
+  Frontend: React 19, TypeScript, Vite, Tailwind CSS v4, react-konva, Zustand, TanStack Query, Motion.
+  Conventions:
+    - Google Python Style Guide with 100% type annotations and Google docstrings.
+    - Ruff preview=true with flake8-type-checking runtime whitelist.
+    - Contract-first: Backend schemas are Single Source of Truth; OpenAPI generates TypeScript SDK.
+    - No raw <input type="range">; use Apple HIG ScrubberSlider with physics springs.
+
+rules:
+  proposal:
+    - Ensure proposed capabilities match LayerDocument or ToolSpec contracts
+  tasks:
+    - Include concrete verification commands in every task description

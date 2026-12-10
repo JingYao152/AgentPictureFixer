@@ -1,0 +1,38 @@
+{
+  "model": "codex/gpt-6.1-sol",
+  "recorded_at": "2026-11-27T05:03:59.641157+00:00",
+  "categories": [
+    "ambiguous_target",
+    "clarification",
+    "conversational_reply",
+    "failure_retry",
+    "multi_step",
+    "needs_confirmation",
+    "single_action",
+    "unsupported"
+  ],
+  "cases": {
+    "single-flip": "passed",
+    "single-crop": "passed",
+    "multi-remove-and-warm": "passed",
+    "multi-decompose-and-scale": "passed",
+    "ambiguous-brighten": "passed",
+    "ambiguous-text-size": "passed",
+    "unsupported-poem": "passed",
+    "unsupported-resume": "passed",
+    "confirm-background-swap": "passed",
+    "confirm-single-upscale": "passed",
+    "retry-upscale": "passed",
+    "retry-after-color-step": "passed",
+    "multi-turn-warmer": "passed",
+    "reply-photo-advice": "passed",
+    "unsupported-resignation-letter": "passed",
+    "single-revert-revision": "passed",
+    "multi-select-and-erase": "passed",
+    "reply-ambiguous-aesthetic": "passed",
+    "explicit-background-optimize": "passed",
+    "plan-multi-step-routing": "passed",
+    "clarify-ambiguous-aesthetic": "passed",
+    "override-iterative-to-plan": "passed"
+  }
+}

@@ -1,0 +1,100 @@
+groups:
+  - name: apf_scale_slos
+    interval: 15s
+    rules:
+      - alert: APFHighHttpErrorRate
+        expr: |
+          (
+            sum(rate(apf_http_requests_total{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(apf_http_requests_total[5m])), 1e-9)
+          ) > 0.001
+        for: 2m
+        labels:
+          severity: critical
+          plane: api
+        annotations:
+          summary: "HTTP 5xx error rate exceeds 0.1% SLO"
+          description: "5xx ratio is {{ $value | humanizePercentage }} over the last 5m."
+
+      - alert: APFHighHttpLatencyP99
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum(rate(apf_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 0.15
+        for: 3m
+        labels:
+          severity: warning
+          plane: api
+        annotations:
+          summary: "API HTTP P99 latency exceeds 150ms SLO"
+          description: "Current HTTP P99 latency is {{ $value | humanizeDuration }}."
+
+      - alert: APFHighEventLoopLag
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum(rate(apf_eventloop_lag_ms_bucket[5m])) by (le, process_role)
+          ) > 50
+        for: 2m
+        labels:
+          severity: warning
+          plane: api
+        annotations:
+          summary: "Asyncio EventLoop lag P99 exceeds 50ms ({{ $labels.process_role }})"
+          description: "EventLoop lag P99 is {{ $value | printf \"%.1f\" }}ms on {{ $labels.process_role }}."
+
+      - alert: APFDbPoolTimeout
+        expr: increase(apf_db_pool_timeout_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          plane: database
+        annotations:
+          summary: "SQLAlchemy PoolTimeoutError detected ({{ $labels.pool_name }})"
+          description: "{{ $value | printf \"%.0f\" }} pool timeout(s) occurred in the last 5m."
+
+      - alert: APFRedisPubSubConnectionCapBreach
+        expr: max(apf_redis_pubsub_connections) > 4
+        for: 1m
+        labels:
+          severity: critical
+          plane: sse
+        annotations:
+          summary: "Redis Pub/Sub physical connection count exceeded cap (>4)"
+          description: "Observed {{ $value | printf \"%.0f\" }} physical Redis Pub/Sub connections."
+
+      - alert: APFArqInteractiveQueueWaitHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(apf_arq_queue_wait_seconds_bucket{queue="q:io_cloud"}[5m])) by (le)
+          ) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+          plane: worker
+        annotations:
+          summary: "Interactive q:io_cloud queue wait P95 exceeds 500ms"
+          description: "q:io_cloud wait P95 is {{ $value | humanizeDuration }}."
+
+      - alert: APFProviderCircuitBreakerOpen
+        expr: apf_provider_circuit_breaker_state{state="OPEN"} == 1
+        for: 30s
+        labels:
+          severity: critical
+          plane: provider
+        annotations:
+          summary: "Vision provider circuit breaker is OPEN ({{ $labels.provider }})"
+          description: "Provider {{ $labels.provider }} circuit breaker has remained OPEN for >30s."
+
+      - alert: APFProcessRssHigh
+        expr: apf_process_rss_bytes > 1073741824
+        for: 5m
+        labels:
+          severity: warning
+          plane: memory
+        annotations:
+          summary: "Process RSS exceeds 1 GiB ({{ $labels.process_role }})"
+          description: "Process {{ $labels.process_role }} RSS is {{ $value | humanize1024 }}B."
