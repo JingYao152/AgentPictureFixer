@@ -17,7 +17,7 @@ concurrency:
 jobs:
   backend-verify:
     name: Backend Lint, Typecheck, Tests & OpenAPI Drift
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
@@ -28,7 +28,8 @@ jobs:
       - name: Install system runtime libraries (libvips & CJK fonts)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libvips fontconfig fonts-noto-cjk
+          apt-cache policy libvips42t64 fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends libvips42t64 fontconfig fonts-noto-cjk
 
       - name: Set up uv and Python 3.13
         uses: astral-sh/setup-uv@v5
@@ -135,7 +136,7 @@ jobs:
 
   e2e-mock:
     name: Mock-Mode Playwright E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [backend-verify, frontend-verify]
     services:
       postgres:
@@ -175,7 +176,8 @@ jobs:
       - name: Install system runtime libraries (libvips & CJK fonts)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libvips fontconfig fonts-noto-cjk
+          apt-cache policy libvips42t64 fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends libvips42t64 fontconfig fonts-noto-cjk
 
       - name: Set up uv and Python 3.13
         uses: astral-sh/setup-uv@v5

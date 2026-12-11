@@ -104,9 +104,12 @@ describe("useEditorDocumentActions", () => {
   });
 
   it("forwards preset_id and ai_upscale in handleExportSingle", async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(new Blob(["img"], { type: "image/jpeg" }), { status: 200 }));
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(new Uint8Array([105, 109, 103]), {
+        status: 200,
+        headers: { "Content-Type": "image/jpeg" },
+      }),
+    );
     const createUrlSpy = vi
       .spyOn(window.URL, "createObjectURL")
       .mockReturnValue("blob:mock-export");
