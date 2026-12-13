@@ -28,17 +28,20 @@ Combining **<20ms in-process synchronous rendering (WebGL2 + Konva)** with **asy
 
 ```
   Browser (React 19 · Konva · WebGL2 · TanStack Query · Zustand)
-        │  REST / SSE / Contract-First OpenAPI SDK
+        │  REST / SSE / Contract-First OpenAPI SDK (via Nginx)
         ▼
-  FastAPI API & MCP Server (Python 3.13 · SQLAlchemy 2.0 · Pydantic v2)
+  FastAPI API & MCP Server (Multi-Worker Uvicorn · Python 3.13 · SQLAlchemy 2.0 · Pydantic v2)
+    ├── PostgreSQL 17 ◀── PgBouncer (Transaction Pooling, DB_PGBOUNCER_MODE=true)
     ├── Agent Engine ──▶ Mode Router (Clarify / ReAct / Plan DAG)
     │                     ├── 17 SYNC_DOCUMENT Tools ──▶ LayerDocument JSONB (<20ms)
-    │                     └── 11 ASYNC_WORKER Tools ───▶ ARQ Queue (Redis 7)
+    │                     └── 11 ASYNC_WORKER Tools ───▶ Queue Redis (AOF noeviction)
     │                                                        │
-    └── VLM Observe & Verify ◀── Revision Snapshots ◀── ARQ Worker
-                                                         ├── BaseVisionProvider (Cloud / BYOK / Mock)
-                                                         ├── pyvips Render & PSD Interop
-                                                         └── Redis Pub/Sub ──▶ SSE Live Stream
+    └── VLM Observe & Verify ◀── Revision Snapshots ◀── 4-Queue ARQ Workers
+                                                         ├── q:io_cloud (CloudIOWorkerSettings · Cloud/BYOK)
+                                                         ├── q:local_cv (LocalCVWorkerSettings · CPU/ONNX)
+                                                         ├── q:batch_item (BatchItemWorkerSettings · Batch/ZIP)
+                                                         ├── q:control (ControlWorkerSettings · Cron/Verify)
+                                                         └── Cache Redis (allkeys-lru) ──▶ SSE Pub/Sub Live Stream
 ```
 
 ---
@@ -57,8 +60,10 @@ Combining **<20ms in-process synchronous rendering (WebGL2 + Konva)** with **asy
 
 ```bash
 cp .env.example .env
-just up          # Start PostgreSQL 17, Redis 7, migrations, API, worker, and web
+just up          # Start PostgreSQL 17 + PgBouncer, dual Redis 7, migrations, multi-worker API, 4-queue isolated ARQ workers, and web
 just ps          # Inspect service health
+# Optional: also start the observability stack (Prometheus :9090 + Grafana :3001)
+docker compose --profile app --profile monitoring up -d
 ```
 
 > To enable the one-click demo account button on `/login` for local demos, set `DEMO_LOGIN_ENABLED=true` in `.env` (disabled by default).
@@ -66,9 +71,9 @@ just ps          # Inspect service health
 ### 2. Local Development
 
 ```bash
-just infra-up    # Start PostgreSQL 17 and Redis 7
+just infra-up    # Start PostgreSQL 17, PgBouncer, and dual Redis 7 (queue + cache/PubSub)
 just dev-backend # Start FastAPI (:8000)
-# In a new terminal, start the async worker:
+# In a new terminal, start the local single-process worker (containers use 4 isolated queue workers):
 cd backend && uv run arq app.worker.worker.WorkerSettings
 # In a new terminal, start the frontend dev server (:5173):
 just dev-frontend
@@ -90,6 +95,7 @@ just smoke       # Model-free end-to-end smoke test (register -> session -> gene
 - **Live Agent Evaluation & Record/Replay**: [`docs/live-agent-evaluation.md`](docs/live-agent-evaluation.md)
 - **MCP Server Integration**: [`docs/mcp-server.md`](docs/mcp-server.md)
 - **Provider Profiles & Deployment**: [`docs/provider-profiles.md`](docs/provider-profiles.md) · [`docs/deployment.md`](docs/deployment.md)
+- **100x Scaling, Load Testing & Observability Plan**: [`docs/testing/scale-100x-plan.md`](docs/testing/scale-100x-plan.md) (launch Prometheus `:9090` & Grafana `:3001` dashboards via `docker compose --profile app --profile monitoring up -d`)
 
 ---
 

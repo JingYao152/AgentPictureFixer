@@ -28,17 +28,20 @@ Apple Pro 质感的多图层非破坏画布工作室与全栈 AI 修图智能体
 
 ```
   Browser (React 19 · Konva · WebGL2 · TanStack Query · Zustand)
-        │  REST / SSE / Contract-First OpenAPI SDK
+        │  REST / SSE / Contract-First OpenAPI SDK (via Nginx)
         ▼
-  FastAPI API & MCP Server (Python 3.13 · SQLAlchemy 2.0 · Pydantic v2)
+  FastAPI API & MCP Server (Multi-Worker Uvicorn · Python 3.13 · SQLAlchemy 2.0 · Pydantic v2)
+    ├── PostgreSQL 17 ◀── PgBouncer (Transaction Pooling, DB_PGBOUNCER_MODE=true)
     ├── Agent Engine ──▶ Mode Router (Clarify / ReAct / Plan DAG)
     │                     ├── 17 SYNC_DOCUMENT Tools ──▶ LayerDocument JSONB (<20ms)
-    │                     └── 11 ASYNC_WORKER Tools ───▶ ARQ Queue (Redis 7)
+    │                     └── 11 ASYNC_WORKER Tools ───▶ Queue Redis (AOF noeviction)
     │                                                        │
-    └── VLM Observe & Verify ◀── Revision Snapshots ◀── ARQ Worker
-                                                         ├── BaseVisionProvider (Cloud / BYOK / Mock)
-                                                         ├── pyvips Render & PSD Interop
-                                                         └── Redis Pub/Sub ──▶ SSE Live Stream
+    └── VLM Observe & Verify ◀── Revision Snapshots ◀── 4-Queue ARQ Workers
+                                                         ├── q:io_cloud (CloudIOWorkerSettings · Cloud/BYOK)
+                                                         ├── q:local_cv (LocalCVWorkerSettings · CPU/ONNX)
+                                                         ├── q:batch_item (BatchItemWorkerSettings · Batch/ZIP)
+                                                         ├── q:control (ControlWorkerSettings · Cron/Verify)
+                                                         └── Cache Redis (allkeys-lru) ──▶ SSE Pub/Sub Live Stream
 ```
 
 ---
@@ -57,8 +60,10 @@ Apple Pro 质感的多图层非破坏画布工作室与全栈 AI 修图智能体
 
 ```bash
 cp .env.example .env
-just up          # 启动 PostgreSQL 17、Redis 7、自动迁移、API、Worker 与前端 Web
+just up          # 启动 PostgreSQL 17 + PgBouncer、双 Redis 7、自动迁移、多 Worker API、4 队列隔离 ARQ Worker 与前端 Web
 just ps          # 查看服务健康状态
+# 可选：同时启动可观测性栈（Prometheus :9090 + Grafana :3001）
+docker compose --profile app --profile monitoring up -d
 ```
 
 > 本地演示如需在 `/login` 开启「一键体验演示账号」按钮，可在 `.env` 中设置 `DEMO_LOGIN_ENABLED=true`（默认关闭）。
@@ -66,9 +71,9 @@ just ps          # 查看服务健康状态
 ### 2. 本地开发启动
 
 ```bash
-just infra-up    # 启动 PostgreSQL 17 与 Redis 7
+just infra-up    # 启动 PostgreSQL 17、PgBouncer 与双 Redis 7（队列 + 缓存/PubSub）
 just dev-backend # 启动 FastAPI (:8000)
-# 新终端启动异步 Worker
+# 新终端启动本地单进程兼容 Worker（生产/容器使用 4 队列独立 Worker）
 cd backend && uv run arq app.worker.worker.WorkerSettings
 # 新终端启动前端开发服务 (:5173)
 just dev-frontend
@@ -89,7 +94,8 @@ just smoke       # 模型无关端到端冒烟（注册 → 建会话 → 生成
 - **系统完整架构**：[`ARCHITECTURE.md`](ARCHITECTURE.md) · [`CONSTITUTION.md`](CONSTITUTION.md)
 - **Live Agent 评测与录制回放**：[`docs/live-agent-evaluation.md`](docs/live-agent-evaluation.md)
 - **MCP Server 接入指南**：[`docs/mcp-server.md`](docs/mcp-server.md)
-- **Provider 配置与实测**：[`docs/provider-profiles.md`](docs/provider-profiles.md) · [`docs/deployment.md`](docs/deployment.md)
+- **Provider 配置与部署**：[`docs/provider-profiles.md`](docs/provider-profiles.md) · [`docs/deployment.md`](docs/deployment.md)
+- **100x 扩容压测与可观测性方案**：[`docs/testing/scale-100x-plan.md`](docs/testing/scale-100x-plan.md)（配合 `docker compose --profile app --profile monitoring up -d` 启动 Prometheus `:9090` 与 Grafana `:3001` 看板）
 
 ---
 
