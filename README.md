@@ -9,13 +9,13 @@
 
 Apple Pro 质感的多图层非破坏画布工作室与全栈 AI 修图智能体。
 
-结合 **<20ms 进程内同步渲染（WebGL2 + Konva）** 与 **异步视觉模型编排（ARQ + Redis Pub/Sub + SSE）**，在统一 28 工具契约之上提供 **Clarify / ReAct / Plan-And-Execute** 三模式智能体、VLM 画布观察与 Verify 自检闭环、MCP Server 接入、BYOK 加密密钥配置与分层 PSD 互通。
+结合 **<20ms 进程内同步渲染（WebGL2 + Konva）** 与 **异步视觉模型编排（ARQ + Redis Pub/Sub + SSE）**，在统一 29 工具契约之上提供 **Clarify / ReAct / Plan-And-Execute** 三模式智能体、VLM 画布观察与 Verify 自检闭环、MCP Server 接入、BYOK 加密密钥配置与分层 PSD 互通。
 
 ---
 
 ## 核心特性
 
-- **混合执行引擎**：17 个同步工具（裁剪、翻转、旋转、缩放、移动、混合模式、蒙版、文字、撤销、11 参 WebGL2 实时调色）进程内直改 `LayerDocument` JSONB；11 个异步视觉工具（生图、BiRefNet 去背景、拆层、OCR 文字提取、点选抠图、局部重绘/消除、换背景、重打光、扩图、超分）经 ARQ Worker 调度并实时推送 SSE 进度。
+- **混合执行引擎**：17 个同步工具（裁剪、翻转、旋转、缩放、移动、混合模式、蒙版、文字、撤销、11 参 WebGL2 实时调色）进程内直改 `LayerDocument` JSONB；12 个异步视觉工具（生图、BiRefNet 去背景、拆层、目标提取为图层、OCR 文字提取、文字区域替换、点选抠图、局部重绘/消除、换背景、重打光、扩图、超分）经 ARQ Worker 调度并实时推送 SSE 进度。
 - **可控 AI 修图智能体**：确定性路由按指令复杂度自动分流 `Clarify`（意图澄清）、`ReAct`（边调边看迭代循环，含重复动作拦截与异步交接）和 `Plan-And-Execute`（DAG 依赖校验、人工确认、单步重试、崩溃对账恢复），配合 VLM 视觉观察与 Verify 自动复查。
 - **专业画布与端侧 SAM-2 预览**：Apple HIG 深/浅双主题与毛玻璃悬浮岛、11 参 WebGL2 非破坏调色 + 风格预设、图层拖拽排序与缩略图、按住对比 / 分屏对比、笔刷 + 浏览器端 `onnxruntime-web`（WebGPU → WASM 降级 + Redis Embedding 缓存）SAM-2 实时轮廓预览、多参考图与分层 PSD 导入/导出、内置示例项目与一键快捷 Prompt。
 - **营销模板与批量流水线（`/batch`）**：内置 4 类营销场景模板并支持用户自定义模板 CRUD（`1:1` / `4:5` / `9:16`），可在 Batch Studio 一次上传最多 20 张图片、一键套用模板流水线、SSE 实时追踪单图进度并打包导出 ZIP（含 `manifest.json`）。
@@ -34,7 +34,7 @@ Apple Pro 质感的多图层非破坏画布工作室与全栈 AI 修图智能体
     ├── PostgreSQL 17 ◀── PgBouncer (Transaction Pooling, DB_PGBOUNCER_MODE=true)
     ├── Agent Engine ──▶ Mode Router (Clarify / ReAct / Plan DAG)
     │                     ├── 17 SYNC_DOCUMENT Tools ──▶ LayerDocument JSONB (<20ms)
-    │                     └── 11 ASYNC_WORKER Tools ───▶ Queue Redis (AOF noeviction)
+    │                     └── 12 ASYNC_WORKER Tools ───▶ Queue Redis (AOF noeviction)
     │                                                        │
     └── VLM Observe & Verify ◀── Revision Snapshots ◀── 4-Queue ARQ Workers
                                                          ├── q:io_cloud (CloudIOWorkerSettings · Cloud/BYOK)

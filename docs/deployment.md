@@ -215,6 +215,7 @@ python3 scripts/release-readiness-check.py \
   --local-storage-dir /app/storage \
   --check-alembic \
   --redis-url "$REDIS_URL" \
+  --worker-topology split \
   --json
 ```
 
@@ -224,4 +225,4 @@ python3 scripts/release-readiness-check.py \
 - **Real Vision Providers (`providers`)**: Pass `--auth-token "$PAT"` (Personal Access Token via `Authorization: Bearer`) or `--session-cookie "$JWT"` (`Cookie: access_token=...`) with `--require-real-providers` to fail if `VISION_PROVIDER_MODE=mock` or any core task (`generate`, `remove_background`, `inpaint`) resolves to mock.
 - **SAM2 `.onnx`, `.wasm` & Strict CORS (`sam_onnx_and_cors`)**: Confirms `/index.html` has no `ort`/`.wasm` preloads, missing `.wasm` returns `404`, optional `--wasm-path` returns `application/wasm` + `gzip` + `immutable`, `/api/sessions/segmentation/decoder-model` returns `application/octet-stream` (or warns on `404` unless `--require-sam-onnx` is set), and `OPTIONS /api/health` returns an exact `Access-Control-Allow-Origin` match (never `*`).
 - **Object Storage (`storage`)**: `--check-storage` performs an atomic write/read/delete probe on `--local-storage-dir` when `STORAGE_PROVIDER=local`, or checks S3/R2 endpoint reachability (treating unsigned HTTP `403` as reachable).
-- **Migrations & ARQ Worker (`migrations_and_worker`)**: `--check-alembic` asserts `alembic current == alembic heads` (single head), and `--redis-url` (supporting `redis://`, `rediss://`, `AUTH`, and `SELECT`) asserts `EXISTS arq:queue:health-check == 1`.
+- **Migrations & ARQ Worker (`migrations_and_worker`)**: `--check-alembic` asserts `alembic current == alembic heads` (single head), and `--redis-url` (supporting `redis://`, `rediss://`, `AUTH`, and `SELECT`) with `--worker-topology` (`auto` | `split` | `unified`, env `READINESS_WORKER_TOPOLOGY`) asserts all 4 split worker heartbeats (`q:io_cloud:health-check`, `q:local_cv:health-check`, `q:batch_item:health-check`, `q:control:health-check`) in `split` mode (or `auto` when any split key is present, falling back to `arq:queue:health-check` for unified single-process dev).

@@ -68,6 +68,19 @@ python3 scripts/loadtest/run_suite.py --tier smoke --dry-run
 python3 scripts/loadtest/slo_gate.py --self-test
 ```
 
+### Unified Live Suite Orchestration (`run_suite.py`)
+
+```bash
+# Scenarios A–C + Prometheus before/after scrape + strict SLO gate (chaos skipped)
+LOADTEST_JWT="$LOADTEST_JWT" METRICS_BEARER_TOKEN="$METRICS_TOKEN" HOT_PAT_POOL="$HOT_PATS" \
+  python3 scripts/loadtest/run_suite.py \
+  --tier 100x \
+  --base-url https://staging.example.com \
+  --metrics-url http://api:8000/metrics \
+  --skip-chaos \
+  --output-dir /tmp/loadtest-100x
+```
+
 ### Scenario A: 5,000+ Concurrent SSE + Rolling-Restart Reconnect Storm
 
 ```bash

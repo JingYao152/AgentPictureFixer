@@ -188,7 +188,7 @@ The API SHALL expose `/api/health/live` (zero-I/O liveness) and `/api/health/rea
 
 ### Requirement: Deployment documentation
 
-The repository SHALL provide `docs/deployment.md` covering prerequisites, quickstart, required environment variables, health and log commands, migration and rollback, destructive volume reset, the HTTPS requirement for non-localhost production, and the fact that vision models are cloud-hosted and require no GPU or model volume. The document SHALL be sufficient for an operator to go from a fresh clone to a working login page on localhost. In addition, `docs/deployment.md` SHALL document `CORS_ALLOW_ORIGINS` configuration and include a Staging/Production **Release Readiness Verification** section covering `scripts/release-readiness-check.py`.
+The repository SHALL provide `docs/deployment.md` covering prerequisites, quickstart, the 100x Docker Compose topology (`postgres`, `pgbouncer`, `redis`, `redis-cache`, `migrate`, multi-worker `api`, 4 queue-isolated ARQ workers `worker-io-cloud` / `worker-local-cv` / `worker-batch-item` / `worker-control`, and `web`), the optional `--profile monitoring` observability stack (`prometheus` scraping `http://api:8000/metrics` and `grafana` with `agent-picture-fixer-100x.json`), required environment variables (including `CACHE_REDIS_URL`, `CACHE_REDIS_PORT`, `DB_PGBOUNCER_MODE`, `UVICORN_WORKERS`, `PROMETHEUS_PORT`, `GRAFANA_PORT`, `METRICS_BEARER_TOKEN`, and `METRICS_ALLOWED_CIDRS`), 4-worker health and log commands alongside the local non-container single-process `WorkerSettings` distinction, migration and rollback, destructive volume reset, the HTTPS requirement for non-localhost production, and the fact that vision models are cloud-hosted and require no GPU or model volume. The document SHALL be sufficient for an operator to go from a fresh clone to a working login page on localhost. In addition, `docs/deployment.md` SHALL document `CORS_ALLOW_ORIGINS` configuration and include a Staging/Production **Release Readiness Verification** section covering `scripts/release-readiness-check.py`.
 
 #### Scenario: Fresh operator reaches a running stack
 
@@ -205,6 +205,26 @@ The repository SHALL provide `docs/deployment.md` covering prerequisites, quicks
 
 - **WHEN** an operator prepares a Staging or Production release using `docs/deployment.md`
 - **THEN** the documentation MUST provide copy-pasteable `scripts/release-readiness-check.py` commands covering provider capabilities, SAM2 `.onnx`/`.wasm` + CORS checks, object storage verification, and Alembic/worker health checks.
+
+#### Scenario: Operator inspects 4-queue worker logs and health checks
+
+- **WHEN** an operator follows `docs/deployment.md` against the `app` profile defined in `docker-compose.yml`
+- **THEN** the documented log and `arq --check` commands MUST reference `worker-io-cloud` (`CloudIOWorkerSettings`), `worker-local-cv` (`LocalCVWorkerSettings`), `worker-batch-item` (`BatchItemWorkerSettings`), and `worker-control` (`ControlWorkerSettings`) rather than a nonexistent single `worker` service
+- **AND** the documentation MUST distinguish the local non-container single-process `WorkerSettings` command.
+
+#### Scenario: Operator enables optional observability profile
+
+- **WHEN** an operator starts the stack with `docker compose --profile app --profile monitoring up -d` using `docs/deployment.md`
+- **THEN** the documentation MUST describe `prometheus` (default `:9090`, scraping `api:8000/metrics` over the internal network), `grafana` (default `:3001`, preloaded with `agent-picture-fixer-100x.json`), and `/metrics` access controls (`METRICS_BEARER_TOKEN`, `METRICS_ALLOWED_CIDRS`).
+
+### Requirement: Bilingual README topology parity
+
+`README.md` and `README.en.md` SHALL maintain strict bilingual parity for the system architecture diagram, Docker Compose quickstart comments (reflecting PgBouncer, dual Redis, 4-queue ARQ workers, and optional `--profile monitoring`), preserved local development single-process `WorkerSettings` command, and documentation index link to `docs/testing/scale-100x-plan.md`, with all relative Markdown links resolving to git-tracked files.
+
+#### Scenario: Bilingual READMEs reflect 100x topology and resolve all tracked links
+
+- **WHEN** `README.md` and `README.en.md` are validated against `docker-compose.yml` and `git ls-files`
+- **THEN** both READMEs MUST depict PgBouncer, dual Redis, and the four ARQ worker queues, link to `docs/testing/scale-100x-plan.md`, mention `--profile monitoring`, preserve `uv run arq app.worker.worker.WorkerSettings` for local dev, and contain zero broken relative links.
 
 ### Requirement: Development workflow preservation
 
@@ -224,7 +244,7 @@ Existing development recipes and local services SHALL remain available and uncha
 
 ### Requirement: Automated Release Readiness Verification Script
 
-The repository SHALL provide a zero-secret, Python stdlib-only CLI `scripts/release-readiness-check.py` configured via CLI flags and environment variables (redacting credentials from all logs and `--json` output) to verify API/SPA health, provider capabilities (supporting `--auth-token` for PAT `Authorization: Bearer` and `--session-cookie` for JWT `Cookie: access_token=...`), SAM2 `.onnx`/`.wasm` & strict CORS preflight headers, object storage readiness (supporting `--local-storage-dir` and treating unsigned S3/R2 `403` as endpoint reachable), and Alembic migration head + ARQ worker Redis heartbeat (supporting `AUTH`, `SELECT`, and `rediss://`).
+The repository SHALL provide a zero-secret, Python stdlib-only CLI `scripts/release-readiness-check.py` configured via CLI flags and environment variables (redacting credentials from all logs and `--json` output) to verify API/SPA health, provider capabilities (supporting `--auth-token` for PAT `Authorization: Bearer` and `--session-cookie` for JWT session cookies), SAM2 `.onnx`/`.wasm` serving and strict CORS preflight headers, object storage readiness, Alembic migration head alignment, and ARQ worker heartbeats across both 4-queue split (`q:io_cloud`, `q:local_cv`, `q:batch_item`, `q:control`) and unified (`arq:queue`) topologies via `--worker-topology` (`auto` | `split` | `unified`, env `READINESS_WORKER_TOPOLOGY`).
 
 #### Scenario: Staging release gate fails when providers resolve to mock
 - **WHEN** an operator runs `scripts/release-readiness-check.py --base-url https://staging.example.com --auth-token "$TOKEN" --require-real-providers` (or `--session-cookie "$JWT"`) and `/api/providers/capabilities` reports `mode: "mock"` or core tasks with `resolves_to_mock: true`
@@ -240,8 +260,11 @@ The repository SHALL provide a zero-secret, Python stdlib-only CLI `scripts/rele
 - **THEN** it MUST verify `Content-Type: application/wasm`, `Content-Encoding: gzip`, `Cache-Control` containing `immutable`, and HTTP `404` for the nonexistent `.wasm` path
 
 #### Scenario: ARQ worker Redis heartbeat is verified across Redis URL schemes
-- **WHEN** `--redis-url` is provided (including `redis://`, `rediss://`, password `AUTH`, and database `SELECT`)
-- **THEN** the script MUST verify `EXISTS arq:queue:health-check` returns `1` and fail with exit code `1` when the heartbeat key is absent
+- **WHEN** `--redis-url` is provided (including `redis://`, `rediss://`, password `AUTH`, and database `SELECT`) with `--worker-topology` set to `auto`, `split`, or `unified`
+- **THEN** in `split` mode the script MUST require all 4 heartbeat keys (`q:io_cloud:health-check`, `q:local_cv:health-check`, `q:batch_item:health-check`, `q:control:health-check`) to return `:1` and fail with exit code `1` naming any missing queue
+- **AND** in `unified` mode the script MUST verify `EXISTS arq:queue:health-check` returns `:1`
+- **AND** in `auto` mode, if any split heartbeat key exists, the script MUST require all 4 split heartbeat keys to exist (preventing partial-liveness false positives), and only when all 4 split keys are absent MUST it fall back to `arq:queue:health-check`
+- **AND** `CheckResult.details` MUST record the detected topology and per-queue heartbeat status
 
 #### Scenario: Storage and migration checks detect misconfiguration
 - **WHEN** `--check-storage` (with optional `--local-storage-dir`) or `--check-alembic` is enabled and the local storage directory is unwritable, S3/R2 endpoint is unreachable, or the database revision is behind Alembic `head`

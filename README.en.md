@@ -9,13 +9,13 @@
 
 An Apple Pro-inspired, multi-layer non-destructive canvas studio and full-stack AI photo-editing agent.
 
-Combining **<20ms in-process synchronous rendering (WebGL2 + Konva)** with **asynchronous vision model orchestration (ARQ + Redis Pub/Sub + SSE)**, it delivers a unified 28-tool contract powering a **Clarify / ReAct / Plan-And-Execute** agent, VLM canvas observation and self-verification loops, an MCP Server bridge, encrypted BYOK provider keys, and layered PSD interoperability.
+Combining **<20ms in-process synchronous rendering (WebGL2 + Konva)** with **asynchronous vision model orchestration (ARQ + Redis Pub/Sub + SSE)**, it delivers a unified 29-tool contract powering a **Clarify / ReAct / Plan-And-Execute** agent, VLM canvas observation and self-verification loops, an MCP Server bridge, encrypted BYOK provider keys, and layered PSD interoperability.
 
 ---
 
 ## Key Features
 
-- **Hybrid Execution Engine**: 17 synchronous tools (crop, flip, rotate, scale, move, blend modes, masks, text layers, undo/redo, 11-parameter real-time WebGL2 color grading) mutate `LayerDocument` JSONB in-process; 11 asynchronous vision tools (generation, BiRefNet background removal, layer decomposition, OCR text extraction, click-to-segment, inpainting/removal, background swap, relighting, outpainting, upscaling) run via ARQ workers with live SSE progress streaming.
+- **Hybrid Execution Engine**: 17 synchronous tools (crop, flip, rotate, scale, move, blend modes, masks, text layers, undo/redo, 11-parameter real-time WebGL2 color grading) mutate `LayerDocument` JSONB in-process; 12 asynchronous vision tools (generation, BiRefNet background removal, layer decomposition, object extraction to layer, OCR text extraction, text region replacement, click-to-segment, inpainting/removal, background swap, relighting, outpainting, upscaling) run via ARQ workers with live SSE progress streaming.
 - **Controllable AI Editing Agent**: Deterministic routing dispatches instructions by complexity to `Clarify` (intent disambiguation), `ReAct` (iterative observe-and-edit loop with duplicate-action guards and async handoff), and `Plan-And-Execute` (DAG dependency validation, human-in-the-loop approval, per-step retry, and crash reconciliation), backed by VLM visual observation and automated Verify checks.
 - **Pro Canvas & Client-Side SAM-2 Preview**: Apple HIG dark/light themes with vibrancy floating islands, 11-param WebGL2 non-destructive color grading + style presets, drag-to-reorder layers with thumbnails, hold/split before-after compare, brush + in-browser `onnxruntime-web` (WebGPU → WASM fallback + Redis embedding cache) SAM-2 live mask preview, multi-reference workflows, layered PSD import/export, and built-in starter projects.
 - **Marketing Templates & Batch Pipeline (`/batch`)**: 4 built-in marketing scene templates plus user-defined template CRUD (`1:1` / `4:5` / `9:16`), enabling Batch Studio uploads of up to 20 images at once with one-click template pipelines, per-item SSE progress tracking, and ZIP export with `manifest.json`.
@@ -34,7 +34,7 @@ Combining **<20ms in-process synchronous rendering (WebGL2 + Konva)** with **asy
     ├── PostgreSQL 17 ◀── PgBouncer (Transaction Pooling, DB_PGBOUNCER_MODE=true)
     ├── Agent Engine ──▶ Mode Router (Clarify / ReAct / Plan DAG)
     │                     ├── 17 SYNC_DOCUMENT Tools ──▶ LayerDocument JSONB (<20ms)
-    │                     └── 11 ASYNC_WORKER Tools ───▶ Queue Redis (AOF noeviction)
+    │                     └── 12 ASYNC_WORKER Tools ───▶ Queue Redis (AOF noeviction)
     │                                                        │
     └── VLM Observe & Verify ◀── Revision Snapshots ◀── 4-Queue ARQ Workers
                                                          ├── q:io_cloud (CloudIOWorkerSettings · Cloud/BYOK)
