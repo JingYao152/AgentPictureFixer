@@ -58,7 +58,7 @@ test("generates, selects, exports, and survives refresh", async ({ page }, testI
     timeout: 30_000,
   });
 
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await expect(page.getByText("Opacity").first()).toBeVisible();
   await expect(page.getByTitle(/Undo/)).toBeVisible();
   await expect(page.getByTitle(/Redo/)).toBeVisible();
@@ -310,13 +310,13 @@ test("composites masks and inserts candidates without flattening layers", async 
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
 
   // Every asynchronous AI tool has a direct entry.
-  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await page.getByRole("tab", { name: "AI", exact: true }).click();
   for (const name of ["Generate image", "Select region", "Extract object", "Outpaint & upscale"]) {
     await expect(page.getByText(name)).toBeVisible();
   }
 
   // Blend mode change persists through the debounced document save.
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await page.getByRole("combobox", { name: "Blend Mode" }).click();
   await page.getByRole("option", { name: "Multiply" }).click();
   await expect
@@ -352,7 +352,7 @@ test("composites masks and inserts candidates without flattening layers", async 
 
   await page.reload();
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await page
     .getByRole("button", { name: /imported\.png/ })
     .first()

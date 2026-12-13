@@ -42,7 +42,7 @@ test("serializes saves and adopts revisions across tabs", async ({ page, context
 
   await page.goto(editorUrl);
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await expect(page.getByText("Opacity").first()).toBeVisible();
 
   const saveResponse = (target: typeof page) =>
@@ -100,7 +100,7 @@ test("serializes saves and adopts revisions across tabs", async ({ page, context
   await expect(secondTab.locator("canvas").first()).toBeVisible({
     timeout: 20_000,
   });
-  await secondTab.getByRole("button", { name: "Layers", exact: true }).click();
+  await secondTab.getByRole("tab", { name: "Layers", exact: true }).click();
   await expect(secondTab.getByText("Opacity").first()).toBeVisible();
   await expect(secondTab.getByTitle("Hide layer").first()).toBeVisible();
 

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "playwright/test";
+import { type Page, expect, test } from "playwright/test";
 import { registerViaUi } from "./auth";
 import { stackProblems } from "./stack";
 
@@ -95,7 +95,7 @@ test("save status transitions, failed retry, and leave protection", async ({ pag
     await route.continue();
   });
 
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await page.getByTitle("Hide layer").first().click();
 
   await expect(page.getByRole("status", { name: "Saving…" })).toBeVisible({
@@ -150,39 +150,40 @@ test("queued submission, composer draft, and 20-layer adjustment rendering", asy
     }
   });
 
+  // Block SSE before navigating so the initial EventSource connection is intercepted
+  // and the queued 0% seed stays observable before any fast mock worker event arrives.
+  await page.route("**/api/sessions/*/events", (route) => route.abort());
   await page.goto(`/editor/${sessionId}`);
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 30000 });
 
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   for (let index = 0; index < 20; index += 1) {
-    await expect(
-      page.getByText(`Acceptance Layer ${index}`, { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText(`Acceptance Layer ${index}`, { exact: true })).toBeVisible();
   }
 
-  await page.getByRole("button", { name: "Adjust", exact: true }).click();
+  await page.getByRole("tab", { name: "Adjust", exact: true }).click();
   const track = page.locator(".cursor-ew-resize").first();
   const box = await track.boundingBox();
   expect(box).not.toBeNull();
   if (box) {
+    const adjustmentSaved = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === `/api/sessions/${sessionId}`,
+    );
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     for (let step = 1; step <= 12; step += 1) {
-      await page.mouse.move(
-        box.x + box.width * (0.5 + step * 0.02),
-        box.y + box.height / 2,
-      );
+      await page.mouse.move(box.x + box.width * (0.5 + step * 0.02), box.y + box.height / 2);
     }
     await page.mouse.up();
+    expect((await adjustmentSaved).ok()).toBe(true);
   }
+  await expect(page.getByRole("status", { name: "Saved" })).toBeVisible();
   await expect(page.locator("canvas").first()).toBeVisible();
 
-  // Block SSE so the queued seed is observable before any progress event.
-  await page.route("**/api/sessions/*/events", (route) => route.abort());
-  await page.getByRole("button", { name: "AI", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Run Remove background", exact: true })
-    .click();
+  await page.getByRole("tab", { name: "AI", exact: true }).click();
+  await page.getByRole("button", { name: "Run Remove background", exact: true }).click();
   await expect(page.getByText("0%", { exact: true })).toBeVisible({
     timeout: 8000,
   });

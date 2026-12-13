@@ -99,7 +99,7 @@ test("exports a layered PSD and imports it as a new session", async ({ page }, t
   await page.locator('input[type="file"]').first().setInputFiles(target);
   await expect(page).toHaveURL(/\/editor\//, { timeout: 60_000 });
   await expect(page.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await expect(page.getByText("Headline").first()).toBeVisible();
 });
 

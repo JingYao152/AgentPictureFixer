@@ -120,27 +120,27 @@ test("showcase sample launch, zero chrome overlap, custom glass selects, and lay
   await expect(page.getByTestId("agent-quick-prompts")).toBeVisible();
 
   // 5. Layer tab renders raster thumbnail and custom glass blend mode selector
-  await page.getByRole("button", { name: /^(图层|Layers)$/ }).click();
+  await page.getByRole("tab", { name: /^(图层|Layers)$/ }).click();
   await expect(page.locator('[data-testid^="layer-thumb-raster-"]').first()).toBeVisible();
   await expect(page.locator(".studio-inspector select")).toHaveCount(0);
 
   // 6. Optional showcase screenshot refresh (dark & light polished captures)
   if (CAPTURE) {
-    await page.getByRole("button", { name: /^(调整|Adjust)$/ }).click();
+    await page.getByRole("tab", { name: /^(调整|Adjust)$/ }).click();
     await page.waitForTimeout(350);
     await page.screenshot({
       path: path.join(SCREENSHOTS_DIR, "01-editor-uploaded.png"),
       fullPage: false,
     });
 
-    await page.getByRole("button", { name: /^(图层|Layers)$/ }).click();
+    await page.getByRole("tab", { name: /^(图层|Layers)$/ }).click();
     await page.waitForTimeout(250);
     await page.screenshot({
       path: path.join(SCREENSHOTS_DIR, "editor-layers-dark.png"),
       fullPage: false,
     });
 
-    await page.getByRole("button", { name: /^(调整|Adjust)$/ }).click();
+    await page.getByRole("tab", { name: /^(调整|Adjust)$/ }).click();
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "light";
     });
