@@ -42,6 +42,32 @@ def _clamp(image: pyvips.Image, low: float, high: float) -> pyvips.Image:
     return (image < low).ifthenelse(low, image)
 
 
+def _max_pair(left: pyvips.Image, right: pyvips.Image) -> pyvips.Image:
+    """Compute elementwise maximum compatible with libvips 8.15+.
+
+    Args:
+        left: First single-band image.
+        right: Second single-band image.
+
+    Returns:
+        Elementwise maximum image.
+    """
+    return (left > right).ifthenelse(left, right)
+
+
+def _min_pair(left: pyvips.Image, right: pyvips.Image) -> pyvips.Image:
+    """Compute elementwise minimum compatible with libvips 8.15+.
+
+    Args:
+        left: First single-band image.
+        right: Second single-band image.
+
+    Returns:
+        Elementwise minimum image.
+    """
+    return (left < right).ifthenelse(left, right)
+
+
 def _smoothstep(image: pyvips.Image, edge0: float, edge1: float) -> pyvips.Image:
     """Apply the GLSL smoothstep curve to an image.
 
@@ -174,8 +200,8 @@ def apply_adjustments(rgb: pyvips.Image, adjustments: ColorAdjustments) -> pyvip
 
     if abs(adjustments.vibrance) > 1e-6:
         red, green, blue = rgb.bandsplit()
-        max_channel = red.maxpair(green).maxpair(blue)
-        min_channel = red.minpair(green).minpair(blue)
+        max_channel = _max_pair(_max_pair(red, green), blue)
+        min_channel = _min_pair(_min_pair(red, green), blue)
         current_sat = max_channel - min_channel
         vibrance_factor = adjustments.vibrance * (1.0 - current_sat)
         rgb = _mix(lum, rgb, 1.0 + vibrance_factor)
@@ -256,9 +282,10 @@ def _render_text(layer: LayerNode) -> pyvips.Image:
     rgb = (
         pyvips.Image.black(mask.width, mask.height)
         .new_from_image([component * 255.0 for component in color])
+        .copy(interpretation="srgb")
         .cast("uchar")
     )
-    return rgb.bandjoin(mask)
+    return rgb.bandjoin(mask.cast("uchar")).copy(interpretation="srgb")
 
 
 def _prepare_layer_image(image: pyvips.Image, layer: LayerNode) -> pyvips.Image:

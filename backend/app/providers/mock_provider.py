@@ -110,9 +110,14 @@ class MockVisionProvider(BaseVisionProvider):
         cx, cy = width / 2.0, height / 2.0
         rx, ry = width * 0.38, height * 0.38
         dist = (((x - cx) / max(rx, 1.0)) ** 2 + ((y - cy) / max(ry, 1.0)) ** 2) ** 0.5
-        alpha_mask = (dist < 1.0).cast("uchar") * 255
+        alpha_mask = (dist < 1.0).ifthenelse(255, 0).cast("uchar")
 
-        rgba = rgb.bandjoin(alpha_mask)
+        rgba = (
+            rgb.copy(interpretation="srgb")
+            .cast("uchar")
+            .bandjoin(alpha_mask)
+            .copy(interpretation="srgb")
+        )
         return bytes(rgba.write_to_buffer(".png"))
 
     async def segment(
@@ -153,19 +158,33 @@ class MockVisionProvider(BaseVisionProvider):
         for point in positives:
             norm_x = (x - float(point["x"])) / rx
             norm_y = (y - float(point["y"])) / ry
-            ellipse = (((norm_x**2 + norm_y**2) ** 0.5) < 1.0).cast("uchar") * 255
-            mask = mask | ellipse
+            ellipse = (
+                (((norm_x**2 + norm_y**2) ** 0.5) < 1.0)
+                .ifthenelse(255, 0)
+                .cast("uchar")
+            )
+            mask = (mask | ellipse).cast("uchar")
 
         for point in points:
             if str(point.get("label", "foreground")) != "background":
                 continue
             norm_x = (x - float(point["x"])) / rx
             norm_y = (y - float(point["y"])) / ry
-            keep = (((norm_x**2 + norm_y**2) ** 0.5) >= 1.0).cast("uchar") * 255
-            mask = mask & keep
+            keep = (
+                (((norm_x**2 + norm_y**2) ** 0.5) >= 1.0)
+                .ifthenelse(255, 0)
+                .cast("uchar")
+            )
+            mask = (mask & keep).cast("uchar")
 
-        rgb = pyvips.Image.black(width, height).new_from_image([255, 255, 255])
-        return bytes(rgb.bandjoin(mask).write_to_buffer(".png"))
+        rgb = (
+            pyvips.Image.black(width, height)
+            .new_from_image([255, 255, 255])
+            .copy(interpretation="srgb")
+            .cast("uchar")
+        )
+        rgba_mask = rgb.bandjoin(mask).copy(interpretation="srgb")
+        return bytes(rgba_mask.write_to_buffer(".png"))
 
     async def ocr(self, image_data: bytes) -> list[dict[str, Any]]:
         """Return no text boxes so the mock never fabricates text.

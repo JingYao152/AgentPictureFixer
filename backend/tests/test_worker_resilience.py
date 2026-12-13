@@ -2122,3 +2122,37 @@ def test_sam_binary_redis_prefers_cache_redis_url(
     assert resolved is not fake_text_redis
     assert captured_urls == ["redis://cache-host:6379/1"]
     monkeypatch.setattr(sam_embedding_svc, "_BINARY_REDIS_CLIENT", None)
+
+
+@pytest.mark.asyncio
+async def test_unified_worker_startup_spawns_and_cancels_split_queue_relay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unified WorkerSettings starts 4-queue relay and cancels cleanly on shutdown."""
+    import app.worker.worker as worker_mod
+
+    eval_calls: list[tuple[Any, ...]] = []
+
+    class _FakeRedis:
+        async def eval(self, *args: Any, **_kwargs: Any) -> int:
+            await asyncio.sleep(0)
+            eval_calls.append(args)
+            return 0
+
+        async def close(self) -> None:
+            await asyncio.sleep(0)
+
+    async def _noop_startup(ctx: dict[Any, Any]) -> None:
+        await asyncio.sleep(0)
+        ctx["redis"] = _FakeRedis()
+
+    monkeypatch.setattr(worker_mod, "startup", _noop_startup)
+    ctx: dict[Any, Any] = {}
+    await worker_mod._startup_unified(ctx)
+    relay_task = ctx.get("unified_queue_relay_task")
+    assert isinstance(relay_task, asyncio.Task)
+    await asyncio.sleep(0.05)
+    assert len(eval_calls) >= 4
+    await worker_mod.shutdown(ctx)
+    assert relay_task.cancelled() or relay_task.done()
+    assert "unified_queue_relay_task" not in ctx

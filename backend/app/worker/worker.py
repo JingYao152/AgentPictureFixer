@@ -2968,6 +2968,11 @@ async def startup(ctx: dict[Any, Any]) -> None:
 
 async def shutdown(ctx: dict[Any, Any]) -> None:
     """Gracefully dispose HTTP pool, storage, database, and redis connections."""
+    relay_task = ctx.pop("unified_queue_relay_task", None)
+    if isinstance(relay_task, asyncio.Task):
+        relay_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await relay_task
     metrics_sampler = ctx.get("metrics_sampler")
     if isinstance(metrics_sampler, BackgroundMetricsSampler):
         try:
@@ -3020,6 +3025,68 @@ def _resolve_continuation_queue(ctx: dict[Any, Any], tool_name: str) -> str | No
     if isinstance(worker_queue, str) and worker_queue:
         return QUEUE_LOCAL_CV if tool_name in _LOCAL_CV_QUEUE_TOOLS else QUEUE_IO_CLOUD
     return None
+
+
+_UNIFIED_QUEUE_RELAY_LUA = """
+if redis.call('EXISTS', KEYS[2]) == 1 then
+  return 0
+end
+local items = redis.call('ZRANGE', KEYS[1], 0, -1, 'WITHSCORES')
+if #items == 0 then
+  return 0
+end
+for i = 1, #items, 2 do
+  redis.call('ZADD', KEYS[3], 'NX', items[i + 1], items[i])
+end
+redis.call('DEL', KEYS[1])
+return #items / 2
+"""
+
+
+async def _relay_split_queues_for_unified_worker(
+    redis_client: aioredis.Redis,
+) -> None:
+    """Relay split 4-queue jobs into `arq:queue` when no split worker is live.
+
+    Args:
+        redis_client: Queue Redis client connected to the ARQ broker.
+
+    Raises:
+        asyncio.CancelledError: Propagated when the worker shuts down.
+    """
+    split_queues = (
+        QUEUE_IO_CLOUD,
+        QUEUE_LOCAL_CV,
+        QUEUE_BATCH_ITEM,
+        QUEUE_CONTROL,
+    )
+    while True:
+        for queue_name in split_queues:
+            try:
+                await cast("Any", redis_client).eval(
+                    _UNIFIED_QUEUE_RELAY_LUA,
+                    3,
+                    queue_name,
+                    f"{queue_name}:health-check",
+                    "arq:queue",
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug(
+                    "Unified worker queue relay skipped %s", queue_name, exc_info=True
+                )
+        await asyncio.sleep(0.15)
+
+
+async def _startup_unified(ctx: dict[Any, Any]) -> None:
+    """Initialize unified single-process dev worker and start 4-queue relay."""
+    await startup(ctx)
+    redis_client = ctx.get("redis")
+    if redis_client is not None and callable(getattr(redis_client, "eval", None)):
+        ctx["unified_queue_relay_task"] = asyncio.create_task(
+            _relay_split_queues_for_unified_worker(cast("aioredis.Redis", redis_client))
+        )
 
 
 async def _startup_io_cloud(ctx: dict[Any, Any]) -> None:
@@ -3530,6 +3597,10 @@ class LocalCVWorkerSettings:
     queue_name: str = QUEUE_LOCAL_CV
     functions: ClassVar[list[Any]] = [
         func(execute_tool_job, timeout=settings.worker_job_timeout_seconds),
+        func(
+            execute_export_batch_zip_job,
+            timeout=settings.worker_job_timeout_seconds * 2,
+        ),
     ]
     on_startup = _startup_local_cv
     on_shutdown = shutdown
@@ -3601,7 +3672,7 @@ class WorkerSettings:
     cron_jobs: ClassVar[list[Any]] = [
         cron(recover_plans, second=0, run_at_startup=True)
     ]
-    on_startup = startup
+    on_startup = _startup_unified
     on_shutdown = shutdown
     redis_settings: ClassVar[RedisSettings] = RedisSettings.from_dsn(settings.redis_url)
     job_timeout: int = settings.worker_job_timeout_seconds

@@ -44,5 +44,6 @@ Initial open-source release of **AI Photo Studio (AgentPictureFixer)** under the
 
 ### Fixed
 - **Release readiness 4-queue ARQ heartbeat verification (`scripts/release-readiness-check.py`)**: added `--worker-topology` (`auto` | `split` | `unified`, env `READINESS_WORKER_TOPOLOGY`) to verify all 4 split worker heartbeat keys (`q:io_cloud:health-check`, `q:local_cv:health-check`, `q:batch_item:health-check`, `q:control:health-check`) without false positives on partial worker outages while preserving `arq:queue:health-check` fallback for unified single-process development.
+- **Ubuntu 24.04 `libvips 8.15.1` compatibility & unified dev worker 4-queue relay**: replaced `libvips 8.16+`-only `maxpair`/`minpair` in `render_svc.py` with `ifthenelse` helpers, eliminated 8-bit boolean mask overflow (`uchar * 255` -> `int`) in `mock_provider.py`, added an atomic Lua 4-queue relay to unified `WorkerSettings` for single-process local dev and Playwright E2E, and aligned OpenAPI schema drift trailing-newline checks in CI and `Justfile`.
 
 [0.1.0]: https://github.com/JingYao152/AgentPictureFixer/releases/tag/v0.1.0

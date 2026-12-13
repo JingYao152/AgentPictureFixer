@@ -52,7 +52,7 @@ jobs:
 
       - name: Check OpenAPI schema drift
         run: |
-          uv run python -c "import json; from app.main import app; open('/tmp/openapi.generated.json', 'w').write(json.dumps(app.openapi(), indent=2))"
+          uv run python -c "import json; from app.main import app; open('/tmp/openapi.generated.json', 'w').write(json.dumps(app.openapi(), indent=2) + '\n')"
           diff -u openapi.json /tmp/openapi.generated.json
 
   frontend-verify:

@@ -384,9 +384,15 @@ def normalize_mask_bytes(mask_data: bytes, width: int, height: int) -> bytes:
     Returns:
         RGBA PNG bytes whose alpha channel carries the mask.
     """
-    alpha = alpha_mask_plane(mask_data, width, height)
-    rgb = pyvips.Image.black(width, height).new_from_image([255, 255, 255])
-    return bytes(rgb.bandjoin(alpha).write_to_buffer(".png"))
+    alpha = alpha_mask_plane(mask_data, width, height).cast("uchar")
+    rgb = (
+        pyvips.Image.black(width, height)
+        .new_from_image([255, 255, 255])
+        .copy(interpretation="srgb")
+        .cast("uchar")
+    )
+    rgba = rgb.bandjoin(alpha).copy(interpretation="srgb")
+    return bytes(rgba.write_to_buffer(".png"))
 
 
 def inspect_image_bytes(data: bytes) -> tuple[ImageMetadata, str]:

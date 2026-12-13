@@ -106,5 +106,5 @@ test-frontend-e2e:
 
 # Generate frontend TypeScript SDK from backend OpenAPI spec
 gen-api:
-    cd backend && uv run python -c "import json; from app.main import app; open('openapi.json', 'w').write(json.dumps(app.openapi(), indent=2))"
+    cd backend && uv run python -c "import json; from app.main import app; open('openapi.json', 'w').write(json.dumps(app.openapi(), indent=2) + '\n')"
     cd frontend && pnpm gen:api

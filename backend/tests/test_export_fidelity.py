@@ -465,7 +465,14 @@ def test_text_layer_renders_visible_pixels() -> None:
     assert bbox[1] >= 10
     assert bbox[2] < image.width
     assert bbox[3] < image.height
-    assert _pixel(image, bbox[0], bbox[1])[:3] == (255, 255, 255)
+    visible_pixels = [
+        _pixel(image, x, y)
+        for y in range(bbox[1], bbox[3] + 1)
+        for x in range(bbox[0], bbox[2] + 1)
+        if _pixel(image, x, y)[3] > 10
+    ]
+    assert visible_pixels
+    assert all(px[:3] == (255, 255, 255) for px in visible_pixels)
 
 
 @pytest.mark.asyncio
