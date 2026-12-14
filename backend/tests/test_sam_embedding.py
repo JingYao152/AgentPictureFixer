@@ -6,15 +6,20 @@ import base64
 from datetime import UTC, datetime
 import gzip
 import struct
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 from fastapi import status
 import httpx
 import pytest
 
 from app.api.auth import get_current_user
+from app.core.config import Settings
 from app.core.database import get_db_session
 from app.main import app
 from app.models.asset import Asset
@@ -24,6 +29,10 @@ from app.models.user import User
 from app.schemas.layer_doc import LayerDocument, LayerNode
 from app.services.sam_embedding_svc import (
     SamEmbeddingUnavailableError,
+    _get_remote_sam_client,
+    close_sam_embedding_clients,
+    ensure_remote_decoder_onnx_path,
+    fetch_remote_decoder_onnx_bytes,
     get_or_compute_sam_embedding,
 )
 from app.services.storage_svc import StorageService
@@ -66,10 +75,13 @@ async def test_embedding_service_caches_in_redis_after_first_compute() -> None:
     fake_redis = _FakeRedis()
     sample = _sample_embedding_payload()
 
-    with patch(
-        "app.services.sam_embedding_svc._compute_embedding_payload_sync",
-        return_value=sample,
-    ) as mock_compute:
+    with (
+        patch("app.services.sam_embedding_svc.settings.sam_remote_url", None),
+        patch(
+            "app.services.sam_embedding_svc._compute_embedding_payload_sync",
+            return_value=sample,
+        ) as mock_compute,
+    ):
         first, hit1 = await get_or_compute_sam_embedding(
             b"fake-image-bytes",
             fake_redis,  # type: ignore[arg-type]
@@ -165,6 +177,7 @@ async def test_segment_embedding_endpoint_cache_and_503_fallback() -> None:
 
     try:
         with (
+            patch("app.services.sam_embedding_svc.settings.sam_remote_url", None),
             patch(
                 "app.api.segmentation.get_cache_redis_client",
                 return_value=fake_redis,
@@ -211,3 +224,217 @@ async def test_segment_embedding_endpoint_cache_and_503_fallback() -> None:
     finally:
         app.dependency_overrides.clear()
         await storage.delete_file(key)
+
+
+@pytest.mark.asyncio
+async def test_remote_sam_embedding_offloads_without_local_cv() -> None:
+    """When SAM_REMOTE_URL is set, embeddings delegate over HTTP and cache in Redis."""
+    fake_redis = _FakeRedis()
+    sample = _sample_embedding_payload()
+    observed_auth: list[str | None] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == httpx.URL("http://xlpr8.internal:18791/v1/sam/embedding")
+        observed_auth.append(request.headers.get("Authorization"))
+        assert request.content == b"remote-image-bytes"
+        return httpx.Response(status.HTTP_200_OK, json=sample)
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    try:
+        with (
+            patch(
+                "app.services.sam_embedding_svc.settings.sam_remote_url",
+                "http://xlpr8.internal:18791",
+            ),
+            patch(
+                "app.services.sam_embedding_svc.settings.sam_remote_api_key",
+                "test-sam-token",
+            ),
+            patch(
+                "app.services.sam_embedding_svc._get_remote_sam_client",
+                return_value=mock_client,
+            ),
+            patch(
+                "app.services.sam_embedding_svc._compute_embedding_payload_sync",
+                side_effect=AssertionError("Local SAM must not be invoked"),
+            ),
+        ):
+            first, hit1 = await get_or_compute_sam_embedding(
+                b"remote-image-bytes",
+                fake_redis,  # type: ignore[arg-type]
+            )
+            second, hit2 = await get_or_compute_sam_embedding(
+                b"remote-image-bytes",
+                fake_redis,  # type: ignore[arg-type]
+            )
+    finally:
+        await mock_client.aclose()
+
+    assert hit1 is False
+    assert hit2 is True
+    assert first == second == sample
+    assert observed_auth == ["Bearer test-sam-token"]
+
+
+@pytest.mark.asyncio
+async def test_remote_sam_upstream_failure_raises_unavailable() -> None:
+    """Upstream non-200 from SAM_REMOTE_URL raises SamEmbeddingUnavailableError."""
+    fake_redis = _FakeRedis()
+
+    def _fail_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status.HTTP_502_BAD_GATEWAY, text="upstream error")
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_fail_handler))
+    try:
+        with (
+            patch(
+                "app.services.sam_embedding_svc.settings.sam_remote_url",
+                "http://xlpr8.internal:18791",
+            ),
+            patch(
+                "app.services.sam_embedding_svc._get_remote_sam_client",
+                return_value=mock_client,
+            ),
+            pytest.raises(SamEmbeddingUnavailableError),
+        ):
+            await get_or_compute_sam_embedding(
+                b"failing-image-bytes",
+                fake_redis,  # type: ignore[arg-type]
+            )
+    finally:
+        await mock_client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda p: p.update({"dtype": "float32"}),
+        lambda p: p.update({"compression": "none"}),
+        lambda p: p.update({"embedding_shape": [1, 0, 2, 2]}),
+        lambda p: p.update({"original_width": 0}),
+        lambda p: p.update(
+            {
+                "transform_matrix": [
+                    [float("nan"), 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                ]
+            }
+        ),
+        lambda p: p.update(
+            {"embedding_b64": base64.b64encode(b"not-valid-gzip").decode("ascii")}
+        ),
+    ],
+)
+async def test_remote_sam_rejects_malformed_upstream_payloads(
+    mutator: Callable[[dict[str, Any]], object],
+) -> None:
+    """Malformed remote payloads must raise unavailable and never poison Redis."""
+    fake_redis = _FakeRedis()
+    bad_payload = _sample_embedding_payload()
+    mutator(bad_payload)
+
+    def _bad_handler(_request: httpx.Request) -> httpx.Response:
+        import json
+
+        return httpx.Response(
+            status.HTTP_200_OK,
+            content=json.dumps(bad_payload, allow_nan=True).encode("utf-8"),
+            headers={"content-type": "application/json"},
+        )
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_bad_handler))
+    try:
+        with (
+            patch(
+                "app.services.sam_embedding_svc.settings.sam_remote_url",
+                "http://xlpr8.internal:18791",
+            ),
+            patch(
+                "app.services.sam_embedding_svc._get_remote_sam_client",
+                return_value=mock_client,
+            ),
+            pytest.raises(SamEmbeddingUnavailableError),
+        ):
+            await get_or_compute_sam_embedding(
+                b"malformed-payload-image",
+                fake_redis,  # type: ignore[arg-type]
+            )
+    finally:
+        await mock_client.aclose()
+
+    assert fake_redis.store == {}
+
+
+@pytest.mark.asyncio
+async def test_remote_decoder_cache_and_size_cap(tmp_path: Path) -> None:
+    """Remote decoder downloads once to disk and rejects responses over the byte cap."""
+    calls = 0
+
+    def _ok_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.headers.get("Authorization") == "Bearer dec-token"
+        return httpx.Response(status.HTTP_200_OK, content=b"ONNX-DECODER-BYTES")
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_ok_handler))
+    cache_file = tmp_path / "cached-decoder.onnx"
+    try:
+        with (
+            patch(
+                "app.services.sam_embedding_svc.settings.sam_remote_url",
+                "http://xlpr8.internal:18791",
+            ),
+            patch(
+                "app.services.sam_embedding_svc.settings.sam_remote_api_key",
+                "dec-token",
+            ),
+            patch(
+                "app.services.sam_embedding_svc._get_remote_sam_client",
+                return_value=mock_client,
+            ),
+            patch(
+                "app.services.sam_embedding_svc._remote_decoder_cache_path",
+                return_value=cache_file,
+            ),
+        ):
+            p1 = await ensure_remote_decoder_onnx_path()
+            p2 = await ensure_remote_decoder_onnx_path()
+            assert p1 == p2 == cache_file
+            assert cache_file.read_bytes() == b"ONNX-DECODER-BYTES"
+            assert calls == 1
+
+            with patch("app.services.sam_embedding_svc.MAX_REMOTE_DECODER_BYTES", 8):
+                oversized = await fetch_remote_decoder_onnx_bytes()
+                assert oversized is None
+    finally:
+        await mock_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_remote_sam_client_recreated_after_close() -> None:
+    """Shared remote client closes cleanly and recreates on next call."""
+    c1 = _get_remote_sam_client()
+    assert not c1.is_closed
+    await close_sam_embedding_clients()
+    assert c1.is_closed
+    c2 = _get_remote_sam_client()
+    assert c2 is not c1
+    assert not c2.is_closed
+    await close_sam_embedding_clients()
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://xlpr8:18791?token=1",
+        "http://xlpr8:18791#frag",
+        "http://user:pass@xlpr8:18791",
+        "ftp://xlpr8:18791",
+    ],
+)
+def test_sam_remote_url_validator_rejects_unsafe_urls(bad_url: str) -> None:
+    """SAM_REMOTE_URL rejects credentials, query strings, fragments, and non-HTTP."""
+    with pytest.raises(ValueError, match="Invalid SAM_REMOTE_URL"):
+        Settings(sam_remote_url=bad_url)

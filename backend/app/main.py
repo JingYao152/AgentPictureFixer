@@ -59,6 +59,7 @@ from app.services.queue_svc import (
     get_redis_client,
     get_sse_multiplexer,
 )
+from app.services.sam_embedding_svc import close_sam_embedding_clients
 from app.services.storage_svc import storage_service
 
 if TYPE_CHECKING:
@@ -125,6 +126,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
             ("sse_multiplexer.stop", sse_multiplexer.stop()),
             ("llm_factory.shutdown", llm_factory.shutdown()),
             ("storage_service.shutdown", storage_service.shutdown()),
+            ("close_sam_embedding_clients", close_sam_embedding_clients()),
             ("close_queue_connections", close_queue_connections()),
             ("engine.dispose", engine.dispose()),
         ):

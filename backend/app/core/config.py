@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     storage_region: str = "auto"
     local_accel_redirect_prefix: str | None = None
     sam_decoder_cdn_url: str | None = None
+    sam_remote_url: str | None = None
+    sam_remote_api_key: str | None = None
+    sam_remote_timeout_seconds: float = Field(default=60.0, gt=0.0, le=300.0)
 
     # Email Provider Settings
     email_provider: str = "console"  # "console" | "smtp" | "resend"
@@ -269,6 +272,40 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"Invalid FRONTEND_BASE_URL '{cleaned}'; "
                 "expected 'http(s)://host[:port]'"
+            )
+        return cleaned
+
+    @field_validator("sam_remote_url")
+    @classmethod
+    def _validate_sam_remote_url(cls, value: str | None) -> str | None:
+        """Normalize and validate optional remote SAM inference base URL.
+
+        Args:
+            value: Raw `SAM_REMOTE_URL` setting value.
+
+        Returns:
+            Normalized HTTP(S) base URL without trailing slash, or None.
+
+        Raises:
+            ValueError: If a non-empty URL lacks an HTTP(S) scheme or host.
+        """
+        if value is None:
+            return None
+        cleaned = value.strip().rstrip("/")
+        if not cleaned:
+            return None
+        parts = urlsplit(cleaned)
+        if (
+            parts.scheme not in {"http", "https"}
+            or not parts.netloc
+            or parts.query
+            or parts.fragment
+            or parts.username is not None
+            or parts.password is not None
+        ):
+            raise ValueError(
+                f"Invalid SAM_REMOTE_URL '{cleaned}'; "
+                "expected 'http(s)://host[:port]' without userinfo, query, or fragment"
             )
         return cleaned
 

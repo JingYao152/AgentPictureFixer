@@ -85,7 +85,7 @@ The local development flow expects Postgres on **5433**, so `.env.example` sets 
 | Redis (queue & cache) | `REDIS_URL`, `CACHE_REDIS_URL` |
 | Observability & metrics | `METRICS_BEARER_TOKEN`, `METRICS_ALLOWED_CIDRS`, `METRICS_TRUST_PROXY_HEADERS`, `PROMETHEUS_MULTIPROC_DIR`, `PGBOUNCER_ADMIN_DSN`, `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` |
 | Storage | `STORAGE_PROVIDER`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_REGION`, `STORAGE_ENDPOINT_URL` |
-| Vision providers | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `FAL_API_KEY`, `DASHSCOPE_API_KEY`, `PROVIDER_PROFILE`, `VISION_PROVIDER_MODE`, `VISION_PROVIDER_STRICT`, `CLOUD_PROVIDERS` |
+| Vision providers | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `FAL_API_KEY`, `DASHSCOPE_API_KEY`, `PROVIDER_PROFILE`, `VISION_PROVIDER_MODE`, `VISION_PROVIDER_STRICT`, `CLOUD_PROVIDERS`, `SAM_REMOTE_URL`, `SAM_REMOTE_API_KEY`, `SAM_REMOTE_TIMEOUT_SECONDS` |
 | Email | `EMAIL_PROVIDER`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM`, `RESEND_API_KEY` |
 | OAuth / SSO | `GOOGLE_CLIENT_*`, `GITHUB_CLIENT_*`, `OIDC_*` |
 
@@ -193,7 +193,7 @@ When `activeTool === "brush"` is open in the editor, the frontend lazily loads `
    - `SAM_DECODER_ONNX_PATH=/path/to/sam2.1-hiera-tiny-decoder.onnx`
    - `~/.u2net/vit_b-decoder-quant.onnx` or `~/.u2net/sam_vit_b_01ec64.decoder.onnx`
    - `backend/models/sam2.1-hiera-tiny-decoder.onnx` or `models/sam2.1-hiera-tiny-decoder.onnx`
-2. Ensure local SAM encoder dependencies are available in the backend environment; otherwise the endpoint returns `503` (`segment.provider_unavailable`) and the editor automatically switches to **SAM Click Mode** (`segment-point`) without interrupting selection.
+2. Ensure SAM encoder inference is available either via a dedicated remote inference node (`SAM_REMOTE_URL=http://<sam-server>:18791` plus optional `SAM_REMOTE_API_KEY`, running `scripts/remote_sam_service.py` so the API host consumes zero local ONNX/CV RAM) or via local `cv` dependencies in the backend environment; otherwise the endpoint returns `503` (`segment.provider_unavailable`) and the editor automatically switches to **SAM Click Mode** (`segment-point`) without interrupting selection.
 
 ## Release Readiness Verification (Staging & Production)
 

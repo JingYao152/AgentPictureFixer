@@ -36,6 +36,7 @@ from app.services.image_svc import inspect_image_bytes, normalize_mask_bytes
 from app.services.queue_svc import get_cache_redis_client
 from app.services.sam_embedding_svc import (
     SamEmbeddingUnavailableError,
+    ensure_remote_decoder_onnx_path,
     find_local_decoder_onnx_path,
     get_or_compute_sam_embedding,
 )
@@ -444,6 +445,9 @@ async def get_sam_decoder_model(
         )
 
     model_path = find_local_decoder_onnx_path()
+    is_local_model = model_path is not None
+    if model_path is None:
+        model_path = await ensure_remote_decoder_onnx_path()
     if model_path is None:
         raise AppError(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -452,7 +456,7 @@ async def get_sam_decoder_model(
         )
 
     accel_prefix = (settings.local_accel_redirect_prefix or "").strip()
-    if accel_prefix:
+    if is_local_model and accel_prefix:
         accel_target = f"{accel_prefix.rstrip('/')}/models/{model_path.name}"
         return Response(
             status_code=status.HTTP_200_OK,

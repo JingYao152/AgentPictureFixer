@@ -7,6 +7,10 @@ default:
 dev-backend:
     cd backend && uv run uvicorn app.main:app --reload --port 8000
 
+# Start local unified ARQ background worker
+dev-worker:
+    cd backend && uv run arq app.worker.worker.WorkerSettings
+
 # Start frontend development server
 dev-frontend:
     cd frontend && pnpm dev
