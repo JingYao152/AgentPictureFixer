@@ -18,7 +18,9 @@ from app.core.config import settings
 from app.core.database import get_db_session
 from app.models.provider_config import UserProviderConfig
 from app.models.user import User
+from app.providers.tasks import VisionTask
 from app.services.crypto_svc import decrypt_secret, encrypt_secret
+from app.services.provider_settings_svc import providers_from_config
 
 
 def _config(
@@ -222,3 +224,33 @@ async def test_connectivity_check_never_returns_key(
     assert empty.status_code == status.HTTP_200_OK
     assert empty.json()["configured"] is False
     assert empty.json()["reachable"] is False
+
+
+def test_providers_from_config_preserves_dashscope_edit_model_and_byok_relight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default budget DashScope keeps edit model; BYOK DashScope declares RELIGHT."""
+    monkeypatch.setattr(settings, "provider_profile", "budget")
+    monkeypatch.setattr(settings, "dashscope_api_key", "global-ds-key")
+    monkeypatch.setattr(settings, "dashscope_generate_model", "qwen-image-2.0")
+    monkeypatch.setattr(settings, "dashscope_edit_model", "qwen-image-3.0-pro")
+    monkeypatch.setattr(settings, "cloud_providers", [])
+
+    default_providers, _ = providers_from_config(None)
+    ds_default = next(p for p in default_providers if p.name == "dashscope")
+    assert ds_default.model == "qwen-image-3.0-pro"
+    assert ds_default.task_models[VisionTask.GENERATE] == "qwen-image-2.0"
+    assert VisionTask.RELIGHT in ds_default.tasks
+
+    user_id = uuid.uuid4()
+    custom_byok = _config(
+        user_id,
+        profile="custom",
+        keys={"dashscope": "user-ds-key"},
+        models={"dashscope": "qwen-image-3.0-pro-override"},
+    )
+    byok_providers, _ = providers_from_config(custom_byok)
+    ds_byok = next(p for p in byok_providers if p.name == "dashscope")
+    assert ds_byok.model == "qwen-image-3.0-pro-override"
+    assert ds_byok.task_models[VisionTask.GENERATE] == "qwen-image-3.0-pro-override"
+    assert VisionTask.RELIGHT in ds_byok.tasks

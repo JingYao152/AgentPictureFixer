@@ -289,7 +289,11 @@ def _profiles_from_config(
                 api_key=user_keys["dashscope"],
                 priority=5,
                 protocol="dashscope",
-                tasks=[VisionTask.GENERATE, VisionTask.INPAINT],
+                tasks=[
+                    VisionTask.GENERATE,
+                    VisionTask.INPAINT,
+                    VisionTask.RELIGHT,
+                ],
                 task_models={VisionTask.GENERATE: settings.dashscope_generate_model},
                 timeout_seconds=180,
                 cost_per_call=0.02,
@@ -331,6 +335,9 @@ def _profiles_from_config(
             )
         )
 
+    raw_overrides: dict[str, Any] = (
+        dict(config.model_overrides) if config is not None else {}
+    )
     model_targets = {"magpie": "openai"}
     resolved: list[ProviderConfig] = []
     for provider in providers:
@@ -338,9 +345,17 @@ def _profiles_from_config(
         if provider.name in user_keys:
             update["api_key"] = user_keys[provider.name]
         model_key = model_targets.get(provider.name, provider.name)
-        model = effective.models.get(model_key)
-        if model:
-            update["model"] = model
+        override = raw_overrides.get(model_key)
+        if isinstance(override, str) and override:
+            update["model"] = override
+            if (
+                provider.name == "dashscope"
+                and VisionTask.GENERATE in provider.task_models
+            ):
+                update["task_models"] = {
+                    **provider.task_models,
+                    VisionTask.GENERATE: override,
+                }
         resolved.append(provider.model_copy(update=update) if update else provider)
     return resolved, effective.profile, effective
 

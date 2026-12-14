@@ -499,12 +499,25 @@ class OpenAICompatibleAdapter:
 
         Returns:
             An alpha PNG mask at the source resolution.
+
+        Raises:
+            PromptUnsupportedError: When a point-only remote SAM endpoint is
+                called with a text prompt and no click points.
         """
+        model = self._model_for(VisionTask.SEGMENT)
+        if (
+            prompt
+            and not points
+            and (self.name == "remote-sam" or model == "remote-sam")
+        ):
+            raise PromptUnsupportedError(
+                "remote-sam segment requires click points; ground the prompt first"
+            )
         width, height = await asyncio.to_thread(_image_width_height, image_data)
         payload: dict[str, Any] = {
             "image": await asyncio.to_thread(self._data_uri, image_data),
             "points": points,
-            "model": self._model_for(VisionTask.SEGMENT),
+            "model": model,
         }
         if prompt is not None:
             payload["prompt"] = prompt
@@ -639,6 +652,8 @@ class OpenAICompatibleAdapter:
 
         Raises:
             AdapterError: When credentials are missing or the call fails.
+            PromptUnsupportedError: When a prompt-only segmentation request is
+                rejected with HTTP 422.
         """
         if not self.api_key and not self._is_local:
             raise AdapterError(CREDENTIALS_MISSING)
@@ -681,6 +696,15 @@ class OpenAICompatibleAdapter:
                 RATE_LIMITED if response.status_code == 429 else SERVICE_ERROR,
                 retryable=True,
                 retry_after=self._retry_after_seconds(response),
+            )
+        if (
+            task == VisionTask.SEGMENT
+            and response.status_code == 422
+            and payload.get("prompt")
+            and not payload.get("points")
+        ):
+            raise PromptUnsupportedError(
+                f"Provider {self.name} rejected prompt-only segmentation with HTTP 422"
             )
         if response.status_code != 200:
             logger.warning(

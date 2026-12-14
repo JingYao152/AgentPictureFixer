@@ -25,6 +25,7 @@ from app.providers.adapters import (
     FalAdapter,
     NvidiaGenAIAdapter,
     OpenAICompatibleAdapter,
+    PromptUnsupportedError,
     build_adapters,
 )
 from app.providers.cloud_provider import (
@@ -1609,3 +1610,66 @@ async def test_composite_decompose_layers_not_used_in_mock_mode() -> None:
     assert result.source == "mock"
     remove_mock.assert_not_awaited()
     inpaint_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_remote_sam_prompt_only_segment_raises_prompt_unsupported() -> None:
+    """Prompt-only remote-sam raises PromptUnsupportedError without HTTP."""
+    source = _png_bytes(16, 16)
+    http_called = False
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal http_called
+        http_called = True
+        return httpx.Response(422)
+
+    adapter = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://172.16.170.135:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset({VisionTask.SEGMENT}),
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    provider = CloudAPIProvider(adapters=[adapter], mode="hybrid", strict=False)
+
+    with pytest.raises(PromptUnsupportedError):
+        await provider.run_task(
+            VisionTask.SEGMENT,
+            image_data=source,
+            points=[],
+            prompt="the person in the corner",
+        )
+    assert http_called is False
+
+
+@pytest.mark.asyncio
+async def test_custom_openai_segment_422_on_prompt_only_raises_prompt_unsupported() -> (
+    None
+):
+    """Custom-named OpenAI segment adapter translates HTTP 422 prompt-only rejection."""
+    source = _png_bytes(16, 16)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            422,
+            json={"detail": "Text prompt segmentation is not supported"},
+        )
+
+    adapter = OpenAICompatibleAdapter(
+        "custom-sam-endpoint",
+        "http://10.0.0.5:18791",
+        "sam-vit-b",
+        "sam-key",
+        tasks=frozenset({VisionTask.SEGMENT}),
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    provider = CloudAPIProvider(adapters=[adapter], mode="hybrid", strict=False)
+
+    with pytest.raises(PromptUnsupportedError):
+        await provider.run_task(
+            VisionTask.SEGMENT,
+            image_data=source,
+            points=[],
+            prompt="the person in the corner",
+        )
