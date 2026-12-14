@@ -28,6 +28,10 @@ def _isolate_provider_config(monkeypatch: pytest.MonkeyPatch) -> None:
     if _live_mode():
         return
     monkeypatch.setattr(settings, "cloud_providers", [])
+    monkeypatch.setattr(settings, "sam_remote_url", None)
+    monkeypatch.setattr(settings, "sam_remote_api_key", None)
+    monkeypatch.delenv("SAM_REMOTE_URL", raising=False)
+    monkeypatch.delenv("SAM_REMOTE_API_KEY", raising=False)
 
 
 @pytest.fixture(autouse=True)

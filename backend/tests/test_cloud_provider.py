@@ -254,6 +254,7 @@ def test_legacy_openai_settings_append_magpie_provider() -> None:
         provider_profile="custom",
         openai_api_key=None,
         openai_base_url="http://127.0.0.1:3425/v1",
+        sam_remote_url=None,
         cloud_providers=[],
     )
     providers = config.image_providers()

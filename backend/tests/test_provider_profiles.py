@@ -39,7 +39,11 @@ def _names(settings: Settings) -> list[str]:
 
 def test_custom_profile_keeps_explicit_providers() -> None:
     """Custom profile must not inject budget or performance presets."""
-    settings = Settings(provider_profile="custom", cloud_providers=[_nvidia()])
+    settings = Settings(
+        provider_profile="custom",
+        sam_remote_url=None,
+        cloud_providers=[_nvidia()],
+    )
 
     assert _names(settings) == ["nvidia", "magpie"]
 
@@ -50,6 +54,7 @@ def test_budget_profile_adds_local_cv_and_dashscope() -> None:
         provider_profile="budget",
         dashscope_api_key="dashscope-key",
         dashscope_generate_model="qwen-image-2.0",
+        sam_remote_url=None,
         cloud_providers=[_nvidia()],
     )
     providers = {provider.name: provider for provider in settings.image_providers()}
@@ -80,6 +85,7 @@ def test_performance_profile_adds_fal() -> None:
     settings = Settings(
         provider_profile="performance",
         fal_api_key="fal-key",
+        sam_remote_url=None,
         cloud_providers=[_nvidia()],
     )
     providers = {provider.name: provider for provider in settings.image_providers()}
