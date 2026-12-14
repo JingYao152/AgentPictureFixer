@@ -205,3 +205,25 @@ async def test_health_live_and_ready_probes(
         assert draining.json()["status"] == "shutting_down"
         assert (await client.get("/api/health/live")).status_code == status.HTTP_200_OK
         main_mod.app.state.shutdown_event.clear()
+
+
+def test_sam_remote_url_auto_registered_adapter_respects_priority_order() -> None:
+    """Auto-registered remote-sam is built and ordered in ascending priority."""
+    from app.providers.adapters import build_adapters
+
+    cfg = Settings(
+        provider_profile="budget",
+        dashscope_api_key="ds-key",
+        sam_remote_url="http://172.16.170.135:18791",
+        sam_remote_api_key="sam-key",
+        openai_api_key=None,
+        openai_base_url="http://127.0.0.1:3425/v1",
+        cloud_providers=[],
+    )
+    adapters = build_adapters(cfg.image_providers())
+    names = [adapter.name for adapter in adapters]
+
+    assert "dashscope" in names
+    assert "remote-sam" in names
+    assert "magpie" in names
+    assert names.index("dashscope") < names.index("remote-sam") < names.index("magpie")

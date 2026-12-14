@@ -395,3 +395,85 @@ async def test_inpaint_forwards_reference_images_to_the_edit_call() -> None:
     assert [part.get("text") for part in content] == [None, None, "replace with blue"]
     assert content[0]["image"].startswith("data:image/png;base64,")
     assert content[1]["image"].startswith("data:image/png;base64,")
+
+
+def test_default_supported_tasks_include_generate_inpaint_and_relight() -> None:
+    """Default DashScope supported tasks include generate, inpaint, and relight."""
+    adapter = DashScopeAdapter(
+        "dashscope",
+        "https://dashscope.aliyuncs.com",
+        "qwen-image-3.0-pro",
+        "test-key",
+    )
+
+    assert adapter.supported_tasks == frozenset(
+        {VisionTask.GENERATE, VisionTask.INPAINT, VisionTask.RELIGHT}
+    )
+
+
+@pytest.mark.asyncio
+async def test_relight_calls_edit_and_aligns_output_dimensions() -> None:
+    """Relight delegates to _edit(RELIGHT) and resizes mismatched outputs back."""
+    captured: dict[str, httpx.Request] = {}
+    upstream = _solid(128, 128, (255, 200, 120))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == _EDIT_PATH:
+            captured["request"] = request
+            return httpx.Response(
+                200,
+                json={
+                    "output": {
+                        "choices": [{"message": {"content": [{"image": _RESULT_URL}]}}]
+                    }
+                },
+            )
+        if request.method == "GET" and str(request.url) == _RESULT_URL:
+            return httpx.Response(200, content=upstream)
+        return httpx.Response(404)
+
+    adapter = DashScopeAdapter(
+        "dashscope",
+        "https://dashscope.aliyuncs.com",
+        "qwen-image-edit-max",
+        "test-key",
+        tasks=frozenset({VisionTask.RELIGHT}),
+        task_models={VisionTask.RELIGHT: "qwen-image-3.0-pro"},
+        client=_client(handler),
+    )
+    result = await adapter.relight(
+        _solid(64, 48, (30, 30, 30)), "warm sunset rim light"
+    )
+
+    body = json.loads(captured["request"].read())
+    assert body["model"] == "qwen-image-3.0-pro"
+    content = body["input"]["messages"][0]["content"]
+    assert content[0]["image"].startswith("data:image/png;base64,")
+    assert content[1] == {"text": "warm sunset rim light"}
+    with Image.open(io.BytesIO(result)) as output:
+        assert output.size == (64, 48)
+
+
+@pytest.mark.asyncio
+async def test_relight_preserves_bytes_when_output_dimensions_match() -> None:
+    """Relight returns upstream bytes directly when dimensions already match."""
+    upstream = _solid(64, 64, (240, 180, 90))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == _EDIT_PATH:
+            return httpx.Response(
+                200,
+                json={
+                    "output": {
+                        "choices": [{"message": {"content": [{"image": _RESULT_URL}]}}]
+                    }
+                },
+            )
+        if request.method == "GET" and str(request.url) == _RESULT_URL:
+            return httpx.Response(200, content=upstream)
+        return httpx.Response(404)
+
+    adapter = _adapter(_client(handler))
+    result = await adapter.relight(_solid(64, 64, (10, 10, 10)), "soft studio light")
+
+    assert result == upstream

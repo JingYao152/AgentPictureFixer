@@ -137,6 +137,8 @@ async def test_capability_report_includes_active_profile(
     """The report exposes the active profile and its preset providers."""
     monkeypatch.setattr(settings, "provider_profile", "budget")
     monkeypatch.setattr(settings, "dashscope_api_key", "dashscope-key")
+    monkeypatch.setattr(settings, "sam_remote_url", None)
+    monkeypatch.setattr(settings, "sam_remote_api_key", None)
     monkeypatch.setattr(settings, "cloud_providers", [])
     monkeypatch.setattr(settings, "openai_api_key", None)
     monkeypatch.setattr(settings, "openai_base_url", "https://api.openai.com/v1")
@@ -158,6 +160,8 @@ async def test_capability_report_includes_active_profile(
     rows = {row["task"]: row for row in body["tasks"]}
     assert rows["generate"]["providers"] == ["dashscope"]
     assert rows["inpaint"]["providers"] == ["dashscope"]
+    assert "dashscope" in rows["relight"]["providers"]
+    assert rows["relight"]["resolves_to_mock"] is False
     assert rows["generate"]["supports_multi_reference"] is True
     assert rows["inpaint"]["supports_multi_reference"] is True
     if local_cv_available():
@@ -178,3 +182,44 @@ async def test_capability_report_requires_authentication() -> None:
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
     assert response.json()["error_code"] == "auth.required"
+
+
+@pytest.mark.asyncio
+async def test_capability_report_exposes_remote_sam_and_composite_decompose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Budget + remote-sam reports 6 real tasks including composite decompose."""
+    monkeypatch.setattr(settings, "provider_profile", "budget")
+    monkeypatch.setattr(settings, "dashscope_api_key", "dashscope-secret-key")
+    monkeypatch.setattr(settings, "sam_remote_url", "http://172.16.170.135:18791")
+    monkeypatch.setattr(settings, "sam_remote_api_key", "sam-secret-key")
+    monkeypatch.setattr(settings, "cloud_providers", [])
+    monkeypatch.setattr(settings, "openai_api_key", None)
+    monkeypatch.setattr(settings, "openai_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(
+        "app.providers.local_cv_adapter.local_cv_available", lambda: False
+    )
+    app.dependency_overrides[get_current_user] = lambda: MagicMock()
+    app.dependency_overrides[get_db_session] = _stub_user_settings_db
+
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.get("/api/providers/capabilities")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == status.HTTP_200_OK
+    rows = {row["task"]: row for row in response.json()["tasks"]}
+    assert rows["generate"]["providers"] == ["dashscope"]
+    assert rows["inpaint"]["providers"] == ["dashscope"]
+    assert rows["relight"]["providers"] == ["dashscope"]
+    assert rows["segment"]["providers"] == ["remote-sam"]
+    assert rows["remove_background"]["providers"] == ["remote-sam"]
+    assert rows["decompose_layers"]["providers"] == ["remote-sam", "dashscope"]
+    assert rows["decompose_layers"]["resolves_to_mock"] is False
+    assert "dashscope-secret-key" not in response.text
+    assert "sam-secret-key" not in response.text
+    assert "172.16.170.135" not in response.text

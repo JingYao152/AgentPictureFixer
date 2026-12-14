@@ -393,7 +393,11 @@ class Settings(BaseSettings):
                     api_key=self.dashscope_api_key,
                     priority=5,
                     protocol="dashscope",
-                    tasks=[VisionTask.GENERATE, VisionTask.INPAINT],
+                    tasks=[
+                        VisionTask.GENERATE,
+                        VisionTask.INPAINT,
+                        VisionTask.RELIGHT,
+                    ],
                     task_models={VisionTask.GENERATE: self.dashscope_generate_model},
                     timeout_seconds=180,
                     cost_per_call=0.02,
@@ -437,6 +441,22 @@ class Settings(BaseSettings):
             for provider in self._profile_providers()
             if provider.name not in explicit_names
         )
+        if self.sam_remote_url and "remote-sam" not in explicit_names:
+            providers.append(
+                ProviderConfig(
+                    name="remote-sam",
+                    base_url=self.sam_remote_url,
+                    model="remote-sam",
+                    api_key=self.sam_remote_api_key,
+                    priority=15,
+                    protocol="openai",
+                    tasks=[
+                        VisionTask.SEGMENT,
+                        VisionTask.REMOVE_BACKGROUND,
+                    ],
+                    timeout_seconds=120,
+                )
+            )
         base_url = self.openai_base_url or "https://api.openai.com/v1"
         if self.openai_api_key or urlsplit(base_url).hostname in _LOOPBACK_HOSTS:
             providers.append(

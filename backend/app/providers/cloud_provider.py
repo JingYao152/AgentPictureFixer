@@ -39,6 +39,7 @@ from app.providers.redis_limiter import (
     user_semaphore_key,
 )
 from app.providers.tasks import ADAPTER_METHODS, VisionTask
+from app.services.image_svc import alpha_mask_png, inspect_image_bytes
 from app.services.provider_settings_svc import build_user_provider_configs
 
 if TYPE_CHECKING:
@@ -222,6 +223,16 @@ class CloudAPIProvider(BaseVisionProvider):
                 source="mock",
                 fallback_reason="mock mode",
                 cost=0.0,
+            )
+
+        if (
+            task == VisionTask.DECOMPOSE_LAYERS
+            and not candidates
+            and self._can_compose_decompose()
+        ):
+            return await self._run_composite_decompose_layers(
+                image_data=cast("bytes", kwargs["image_data"]),
+                user_id=user_id,
             )
 
         last_reason = CREDENTIALS_MISSING if not candidates else NO_PROVIDER
@@ -676,12 +687,24 @@ class CloudAPIProvider(BaseVisionProvider):
         rows: list[dict[str, object]] = []
         for task in VisionTask:
             adapters = self._adapters_for(task)
+            providers = [adapter.name for adapter in adapters]
+            if task == VisionTask.DECOMPOSE_LAYERS and self._can_compose_decompose():
+                remove_adapters = self._adapters_for(VisionTask.REMOVE_BACKGROUND)
+                inpaint_adapters = self._adapters_for(VisionTask.INPAINT)
+                providers = list(
+                    dict.fromkeys(
+                        [
+                            *(adapter.name for adapter in remove_adapters),
+                            *(adapter.name for adapter in inpaint_adapters),
+                        ]
+                    )
+                )
             rows.append(
                 {
                     "task": task.value,
-                    "providers": [adapter.name for adapter in adapters],
+                    "providers": providers,
                     "resolves_to_mock": self.mode == "mock"
-                    or (not adapters and self._mock_allowed),
+                    or (not providers and self._mock_allowed),
                     "supports_multi_reference": self.mode != "mock"
                     and any(
                         task in adapter.multi_reference_tasks for adapter in adapters
@@ -689,6 +712,80 @@ class CloudAPIProvider(BaseVisionProvider):
                 }
             )
         return rows
+
+    def _can_compose_decompose(self) -> bool:
+        """Return whether decompose_layers can be composed across providers."""
+        return (
+            not self._adapters_for(VisionTask.DECOMPOSE_LAYERS)
+            and bool(self._adapters_for(VisionTask.REMOVE_BACKGROUND))
+            and bool(self._adapters_for(VisionTask.INPAINT))
+        )
+
+    async def _run_composite_decompose_layers(
+        self,
+        *,
+        image_data: bytes,
+        user_id: uuid.UUID | str | None = None,
+    ) -> TaskResult:
+        """Compose layer decomposition from remove_background and inpaint adapters.
+
+        Args:
+            image_data: Raw input image bytes.
+            user_id: Optional owner used for per-user concurrency limits.
+
+        Returns:
+            TaskResult mapping `subject` and `background` PNG bytes.
+        """
+        remove_result = await self.run_task(
+            VisionTask.REMOVE_BACKGROUND,
+            user_id=user_id,
+            image_data=image_data,
+        )
+        if remove_result.source == "mock":
+            mock_result = await self.mock_fallback.run_task(
+                VisionTask.DECOMPOSE_LAYERS, image_data=image_data
+            )
+            return TaskResult(
+                output=mock_result.output,
+                source="mock",
+                fallback_reason=remove_result.fallback_reason,
+                cost=0.0,
+                attempts=remove_result.attempts,
+            )
+
+        subject = cast("bytes", remove_result.output)
+        meta, _ = await asyncio.to_thread(inspect_image_bytes, image_data)
+        mask = await asyncio.to_thread(alpha_mask_png, subject, meta.width, meta.height)
+        inpaint_result = await self.run_task(
+            VisionTask.INPAINT,
+            user_id=user_id,
+            image_data=image_data,
+            mask_data=mask,
+            prompt="Remove the foreground subject and repair the background naturally.",
+        )
+        combined_attempts = remove_result.attempts + inpaint_result.attempts
+        if inpaint_result.source == "mock":
+            mock_result = await self.mock_fallback.run_task(
+                VisionTask.DECOMPOSE_LAYERS, image_data=image_data
+            )
+            return TaskResult(
+                output=mock_result.output,
+                source="mock",
+                fallback_reason=inpaint_result.fallback_reason,
+                cost=remove_result.cost,
+                attempts=combined_attempts,
+            )
+
+        background = cast("bytes", inpaint_result.output)
+        remove_source = remove_result.source.removeprefix("cloud:")
+        inpaint_source = inpaint_result.source.removeprefix("cloud:")
+        return TaskResult(
+            output={"subject": subject, "background": background},
+            source=f"cloud:composite({remove_source}+{inpaint_source})",
+            fallback_reason=None,
+            cost=remove_result.cost + inpaint_result.cost,
+            attempts=combined_attempts,
+        )
 
     @property
     def profile(self) -> str:

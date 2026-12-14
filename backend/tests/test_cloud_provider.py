@@ -1444,3 +1444,168 @@ async def test_decompose_failure_raises() -> None:
         pytest.raises(AdapterError),
     ):
         await adapter.decompose_layers(source)
+
+
+@pytest.mark.asyncio
+async def test_composite_decompose_layers_combines_remove_background_and_inpaint() -> (
+    None
+):
+    """CloudAPIProvider composes decompose_layers from remove_background + inpaint."""
+    source = _png_bytes(32, 24)
+    cutout = await _cutout(32, 24)
+    background = _png_bytes(32, 24)
+
+    remove_adapter = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://172.16.170.135:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset({VisionTask.REMOVE_BACKGROUND}),
+        cost_per_call=0.01,
+    )
+    inpaint_adapter = OpenAICompatibleAdapter(
+        "dashscope",
+        "https://dashscope.aliyuncs.com",
+        "qwen-image-3.0-pro",
+        "ds-key",
+        tasks=frozenset({VisionTask.INPAINT}),
+        cost_per_call=0.02,
+    )
+    remove_adapter.remove_background = AsyncMock(return_value=cutout)  # type: ignore[method-assign]
+    inpaint_mock = AsyncMock(return_value=background)
+    inpaint_adapter.inpaint = inpaint_mock  # type: ignore[method-assign]
+
+    provider = CloudAPIProvider(
+        adapters=[remove_adapter, inpaint_adapter],
+        mode="real",
+    )
+    result = await provider.run_task(VisionTask.DECOMPOSE_LAYERS, image_data=source)
+
+    assert isinstance(result.output, dict)
+    assert set(result.output) == {"subject", "background"}
+    assert result.output["subject"] == cutout
+    assert result.output["background"] == background
+    assert (
+        result.source
+        == "cloud:composite(remote-sam/remote-sam+dashscope/qwen-image-3.0-pro)"
+    )
+    assert result.fallback_reason is None
+    assert result.cost == pytest.approx(0.03)
+    assert len(result.attempts) == 2
+
+    mask_passed = inpaint_mock.call_args.kwargs["mask_data"]
+    mask_img = pyvips.Image.new_from_buffer(mask_passed, "")
+    assert (mask_img.width, mask_img.height) == (32, 24)
+    assert mask_img.extract_band(0).max() == 255
+    assert mask_img.extract_band(0).min() == 0
+
+
+@pytest.mark.asyncio
+async def test_composite_decompose_layers_real_mode_raises_on_step_failure() -> None:
+    """In real mode, a composite step failure raises ProviderUnavailableError."""
+    source = _png_bytes(16, 16)
+    remove_adapter = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://172.16.170.135:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset({VisionTask.REMOVE_BACKGROUND}),
+        max_retries=0,
+    )
+    inpaint_adapter = OpenAICompatibleAdapter(
+        "dashscope",
+        "https://dashscope.aliyuncs.com",
+        "qwen-image-3.0-pro",
+        "ds-key",
+        tasks=frozenset({VisionTask.INPAINT}),
+        max_retries=0,
+    )
+    remove_adapter.remove_background = AsyncMock(  # type: ignore[method-assign]
+        side_effect=AdapterError(SERVICE_ERROR)
+    )
+    inpaint_mock = AsyncMock(return_value=source)
+    inpaint_adapter.inpaint = inpaint_mock  # type: ignore[method-assign]
+
+    provider = CloudAPIProvider(
+        adapters=[remove_adapter, inpaint_adapter],
+        mode="real",
+    )
+    with pytest.raises(ProviderUnavailableError):
+        await provider.run_task(VisionTask.DECOMPOSE_LAYERS, image_data=source)
+
+    inpaint_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_composite_decompose_layers_hybrid_falls_back_to_mock_on_failure() -> (
+    None
+):
+    """In hybrid mode, composite decompose falls back cleanly to mock on failure."""
+    source = _png_bytes(16, 16)
+    cutout = await _cutout(16, 16)
+    remove_adapter = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://172.16.170.135:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset({VisionTask.REMOVE_BACKGROUND}),
+        max_retries=0,
+    )
+    inpaint_adapter = OpenAICompatibleAdapter(
+        "dashscope",
+        "https://dashscope.aliyuncs.com",
+        "qwen-image-3.0-pro",
+        "ds-key",
+        tasks=frozenset({VisionTask.INPAINT}),
+        max_retries=0,
+    )
+    remove_adapter.remove_background = AsyncMock(return_value=cutout)  # type: ignore[method-assign]
+    inpaint_adapter.inpaint = AsyncMock(  # type: ignore[method-assign]
+        side_effect=AdapterError(SERVICE_ERROR)
+    )
+
+    provider = CloudAPIProvider(
+        adapters=[remove_adapter, inpaint_adapter],
+        mode="hybrid",
+        strict=False,
+    )
+    result = await provider.run_task(VisionTask.DECOMPOSE_LAYERS, image_data=source)
+
+    assert result.source == "mock"
+    assert result.fallback_reason == SERVICE_ERROR
+    assert isinstance(result.output, dict)
+    assert {"subject", "background"} <= set(result.output)
+
+
+@pytest.mark.asyncio
+async def test_composite_decompose_layers_not_used_in_mock_mode() -> None:
+    """Mock mode bypasses composite decompose adapters entirely."""
+    source = _png_bytes(16, 16)
+    remove_adapter = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://172.16.170.135:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset({VisionTask.REMOVE_BACKGROUND}),
+    )
+    inpaint_adapter = OpenAICompatibleAdapter(
+        "dashscope",
+        "https://dashscope.aliyuncs.com",
+        "qwen-image-3.0-pro",
+        "ds-key",
+        tasks=frozenset({VisionTask.INPAINT}),
+    )
+    remove_mock = AsyncMock()
+    inpaint_mock = AsyncMock()
+    remove_adapter.remove_background = remove_mock  # type: ignore[method-assign]
+    inpaint_adapter.inpaint = inpaint_mock  # type: ignore[method-assign]
+
+    provider = CloudAPIProvider(
+        adapters=[remove_adapter, inpaint_adapter],
+        mode="mock",
+    )
+    result = await provider.run_task(VisionTask.DECOMPOSE_LAYERS, image_data=source)
+
+    assert result.source == "mock"
+    remove_mock.assert_not_awaited()
+    inpaint_mock.assert_not_awaited()

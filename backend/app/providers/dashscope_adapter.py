@@ -1,4 +1,4 @@
-"""DashScope adapter for budget-profile inpainting and upscaling."""
+"""DashScope adapter for budget-profile generation, inpainting, and relighting."""
 
 from __future__ import annotations
 
@@ -119,8 +119,35 @@ def _composite_inpaint_sync(
     return _png(image_module.composite(replacement, original, mask))
 
 
+def _align_size_sync(image_data: bytes, edited: bytes) -> bytes:
+    """Align edited image dimensions to match the original image.
+
+    Args:
+        image_data: Base input image bytes.
+        edited: Edited image bytes returned by DashScope.
+
+    Returns:
+        Edited image bytes at the original resolution.
+    """
+    image_module, _ = _pillow()
+    with (
+        image_module.open(io.BytesIO(image_data)) as original,
+        image_module.open(io.BytesIO(edited)) as result,
+    ):
+        if result.size == original.size:
+            return edited
+        resampling = getattr(image_module, "Resampling", image_module)
+        lanczos = getattr(resampling, "LANCZOS", None)
+        resized = (
+            result.resize(original.size, resample=lanczos)
+            if lanczos is not None
+            else result.resize(original.size)
+        )
+        return _png(resized)
+
+
 class DashScopeAdapter:
-    """Task adapter for DashScope image editing (inpaint and upscale)."""
+    """Task adapter for DashScope image generation, inpainting, and relighting."""
 
     def __init__(
         self,
@@ -160,7 +187,7 @@ class DashScopeAdapter:
         self.name = name
         self.model = model
         self.supported_tasks = tasks or frozenset(
-            {VisionTask.INPAINT, VisionTask.UPSCALE}
+            {VisionTask.GENERATE, VisionTask.INPAINT, VisionTask.RELIGHT}
         )
         self.multi_reference_tasks = self.supported_tasks & frozenset(
             {VisionTask.GENERATE, VisionTask.INPAINT}
@@ -643,14 +670,14 @@ class DashScopeAdapter:
         raise AdapterError(SERVICE_ERROR)
 
     async def relight(self, image_data: bytes, prompt: str) -> bytes:
-        """Reject relighting, served by local CV.
+        """Relight the image through DashScope and align output dimensions.
 
         Args:
             image_data: Encoded source image.
             prompt: Lighting prompt.
 
-        Raises:
-            AdapterError: Always.
+        Returns:
+            Relighted image bytes matching the source dimensions.
         """
-        _ = image_data, prompt
-        raise AdapterError(SERVICE_ERROR)
+        edited = await self._edit(image_data, prompt, task=VisionTask.RELIGHT)
+        return await asyncio.to_thread(_align_size_sync, image_data, edited)

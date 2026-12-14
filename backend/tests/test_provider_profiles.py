@@ -68,6 +68,7 @@ def test_budget_profile_adds_local_cv_and_dashscope() -> None:
     assert set(providers["dashscope"].tasks) == {
         VisionTask.GENERATE,
         VisionTask.INPAINT,
+        VisionTask.RELIGHT,
     }
     assert providers["dashscope"].task_models == {
         VisionTask.GENERATE: "qwen-image-2.0",
@@ -144,3 +145,64 @@ def test_build_adapters_orders_by_priority() -> None:
     adapters = build_adapters([low, high])
 
     assert [adapter.name for adapter in adapters] == ["high", "low"]
+
+
+def test_sam_remote_url_auto_registers_remote_sam_provider() -> None:
+    """Setting SAM_REMOTE_URL must auto-register remote-sam with OpenAI protocol."""
+    settings = Settings(
+        provider_profile="custom",
+        sam_remote_url="http://172.16.170.135:18791/",
+        sam_remote_api_key="sam-key",
+        cloud_providers=[],
+    )
+    providers = {provider.name: provider for provider in settings.image_providers()}
+
+    assert "remote-sam" in providers
+    remote_sam = providers["remote-sam"]
+    assert remote_sam.protocol == "openai"
+    assert remote_sam.base_url == "http://172.16.170.135:18791"
+    assert remote_sam.api_key == "sam-key"
+    assert remote_sam.tasks == [VisionTask.SEGMENT, VisionTask.REMOVE_BACKGROUND]
+    assert remote_sam.timeout_seconds == 120
+    assert remote_sam.priority == 15
+
+
+def test_explicit_remote_sam_overrides_auto_registration() -> None:
+    """Explicit cloud_providers entry named remote-sam must not be overridden."""
+    explicit_remote_sam = ProviderConfig(
+        name="remote-sam",
+        base_url="http://10.0.0.2:9000",
+        model="custom-sam",
+        api_key="explicit-key",
+        priority=1,
+        protocol="openai",
+        tasks=[VisionTask.SEGMENT],
+        timeout_seconds=45,
+    )
+    settings = Settings(
+        provider_profile="custom",
+        sam_remote_url="http://172.16.170.135:18791",
+        sam_remote_api_key="env-key",
+        cloud_providers=[explicit_remote_sam],
+    )
+    matches = [
+        provider
+        for provider in settings.image_providers()
+        if provider.name == "remote-sam"
+    ]
+
+    assert len(matches) == 1
+    assert matches[0].base_url == "http://10.0.0.2:9000"
+    assert matches[0].api_key == "explicit-key"
+    assert matches[0].tasks == [VisionTask.SEGMENT]
+
+
+def test_sam_remote_url_empty_does_not_register_remote_sam() -> None:
+    """Unset or blank SAM_REMOTE_URL must not register remote-sam."""
+    settings = Settings(
+        provider_profile="custom",
+        sam_remote_url="   ",
+        cloud_providers=[],
+    )
+
+    assert "remote-sam" not in _names(settings)
