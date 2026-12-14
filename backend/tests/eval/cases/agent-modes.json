@@ -10,11 +10,17 @@
       "scripted_responses": [
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "layer_1", "exposure": 0.2 }
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.2
+          }
         },
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "layer_1", "exposure": 0.35 }
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.35
+          }
         },
         {
           "text": "已分两步将曝光微调至 +0.35。"
@@ -25,12 +31,25 @@
         "resolved_mode": "react",
         "max_iterations": 6,
         "stop_reason": "completed",
-        "tools": ["adjust_color", "adjust_color"],
+        "tools": [
+          "adjust_color",
+          "adjust_color"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "param_constraints": [
-          { "step": "step_1", "field": "exposure", "op": "eq", "value": 0.2 },
-          { "step": "step_2", "field": "exposure", "op": "eq", "value": 0.35 }
+          {
+            "step": "step_1",
+            "field": "exposure",
+            "op": "eq",
+            "value": 0.2
+          },
+          {
+            "step": "step_2",
+            "field": "exposure",
+            "op": "eq",
+            "value": 0.35
+          }
         ]
       }
     },
@@ -41,17 +60,34 @@
       "instruction": "去掉背景，水平翻转，再调暖一点",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "fixture": [
-        { "tool": "remove_background", "params": {} },
-        { "tool": "flip_horizontal", "params": {} },
+        {
+          "tool": "remove_background",
+          "params": {
+            "layer_id": "layer_1"
+          }
+        },
+        {
+          "tool": "flip_horizontal",
+          "params": {
+            "layer_id": "layer_1"
+          }
+        },
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "active_layer", "temperature": 0.3 }
+          "params": {
+            "layer_id": "layer_1",
+            "temperature": 0.3
+          }
         }
       ],
       "expected": {
         "mode": "plan",
         "resolved_mode": "plan",
-        "tools": ["remove_background", "flip_horizontal", "adjust_color"],
+        "tools": [
+          "remove_background",
+          "flip_horizontal",
+          "adjust_color"
+        ],
         "ordered": true,
         "require_confirmation": true,
         "terminal_status": "completed"
@@ -69,7 +105,8 @@
         "stop_reason": "clarification",
         "tools": [],
         "require_confirmation": false
-      }
+      },
+      "reply_fixture": "可以试试这几个方向：\n\n1. **提亮肤色与整体亮度**：让画面更干净、通透。  \n2. **增强对比度和色彩饱和度**：让照片更有层次、更醒目。  \n3. **轻微磨皮与背景虚化**：突出主体，让人像更有质感。"
     },
     {
       "case_id": "override-multi-to-react",
@@ -78,15 +115,24 @@
       "instruction": "去掉背景并水平翻转",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "scripted_responses": [
-        { "tool": "flip_horizontal", "params": {} },
-        { "tool": "remove_background", "params": {} }
+        {
+          "tool": "flip_horizontal",
+          "params": {}
+        },
+        {
+          "tool": "remove_background",
+          "params": {}
+        }
       ],
       "expected": {
         "mode": "react",
         "resolved_mode": "react",
         "max_iterations": 2,
         "stop_reason": "async_handoff",
-        "tools": ["flip_horizontal", "remove_background"],
+        "tools": [
+          "flip_horizontal",
+          "remove_background"
+        ],
         "ordered": true,
         "require_confirmation": false
       }
@@ -100,13 +146,18 @@
       "fixture": [
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "active_layer", "exposure": 0.2 }
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.25
+          }
         }
       ],
       "expected": {
         "mode": "plan",
         "resolved_mode": "plan",
-        "tools": ["adjust_color"],
+        "tools": [
+          "adjust_color"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed"
@@ -119,13 +170,55 @@
       "instruction": "一步步提亮画面",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "scripted_responses": [
-        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.1 } },
-        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.2 } },
-        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.3 } },
-        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.4 } },
-        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.5 } },
-        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.6 } },
-        { "tool": "adjust_color", "params": { "layer_id": "layer_1", "exposure": 0.7 } }
+        {
+          "tool": "adjust_color",
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.1
+          }
+        },
+        {
+          "tool": "adjust_color",
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.2
+          }
+        },
+        {
+          "tool": "adjust_color",
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.3
+          }
+        },
+        {
+          "tool": "adjust_color",
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.4
+          }
+        },
+        {
+          "tool": "adjust_color",
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.5
+          }
+        },
+        {
+          "tool": "adjust_color",
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.6
+          }
+        },
+        {
+          "tool": "adjust_color",
+          "params": {
+            "layer_id": "layer_1",
+            "exposure": 0.7
+          }
+        }
       ],
       "expected": {
         "mode": "react",
@@ -151,16 +244,34 @@
       "instruction": "反复水平翻转",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "scripted_responses": [
-        { "tool": "flip_horizontal", "params": { "layer_id": "layer_1" } },
-        { "tool": "flip_horizontal", "params": { "layer_id": "layer_1" } },
-        { "tool": "flip_horizontal", "params": { "layer_id": "layer_1" } }
+        {
+          "tool": "flip_horizontal",
+          "params": {
+            "layer_id": "layer_1"
+          }
+        },
+        {
+          "tool": "flip_horizontal",
+          "params": {
+            "layer_id": "layer_1"
+          }
+        },
+        {
+          "tool": "flip_horizontal",
+          "params": {
+            "layer_id": "layer_1"
+          }
+        }
       ],
       "expected": {
         "mode": "react",
         "resolved_mode": "react",
         "max_iterations": 2,
         "stop_reason": "repeated_action",
-        "tools": ["flip_horizontal", "flip_horizontal"],
+        "tools": [
+          "flip_horizontal",
+          "flip_horizontal"
+        ],
         "ordered": true,
         "require_confirmation": false
       }
@@ -172,15 +283,23 @@
       "instruction": "去掉背景",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "scripted_responses": [
-        { "tool": "remove_background", "params": {} },
-        { "tool": "flip_horizontal", "params": {} }
+        {
+          "tool": "remove_background",
+          "params": {}
+        },
+        {
+          "tool": "flip_horizontal",
+          "params": {}
+        }
       ],
       "expected": {
         "mode": "react",
         "resolved_mode": "react",
         "max_iterations": 1,
         "stop_reason": "async_handoff",
-        "tools": ["remove_background"],
+        "tools": [
+          "remove_background"
+        ],
         "ordered": true,
         "require_confirmation": false
       }

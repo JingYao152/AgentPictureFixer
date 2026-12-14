@@ -6,9 +6,16 @@
       "category": "single_action",
       "instruction": "水平翻转一下",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
-      "fixture": [{ "tool": "flip_horizontal", "params": {} }],
+      "fixture": [
+        {
+          "tool": "flip_horizontal",
+          "params": {}
+        }
+      ],
       "expected": {
-        "tools": ["flip_horizontal"],
+        "tools": [
+          "flip_horizontal"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed"
@@ -22,11 +29,18 @@
       "fixture": [
         {
           "tool": "crop_canvas",
-          "params": { "width": 800, "height": 800, "x": 0, "y": 0 }
+          "params": {
+            "width": 800,
+            "height": 800,
+            "x": 140,
+            "y": 140
+          }
         }
       ],
       "expected": {
-        "tools": ["crop_canvas"],
+        "tools": [
+          "crop_canvas"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed"
@@ -38,19 +52,36 @@
       "instruction": "去掉背景，再整体调暖一点",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "fixture": [
-        { "tool": "remove_background", "params": {} },
+        {
+          "tool": "remove_background",
+          "params": {
+            "layer_id": "layer_1"
+          }
+        },
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "active_layer", "temperature": 0.35 }
+          "params": {
+            "layer_id": "layer_1",
+            "temperature": 0.35,
+            "saturation": 0.08
+          }
         }
       ],
       "expected": {
-        "tools": ["remove_background", "adjust_color"],
+        "tools": [
+          "remove_background",
+          "adjust_color"
+        ],
         "ordered": true,
         "require_confirmation": true,
         "terminal_status": "completed",
         "param_constraints": [
-          { "step": "step_2", "field": "temperature", "op": "gt", "value": 0 }
+          {
+            "step": "step_2",
+            "field": "temperature",
+            "op": "gt",
+            "value": 0
+          }
         ]
       }
     },
@@ -60,14 +91,26 @@
       "instruction": "拆成主体和背景，然后把主体放大两倍",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Product(subject)); active layer layer_1",
       "fixture": [
-        { "tool": "decompose_layers", "params": { "include_text": false } },
+        {
+          "tool": "decompose_layers",
+          "params": {
+            "include_text": false
+          }
+        },
         {
           "tool": "scale_layer",
-          "params": { "layer_id": "active_layer", "scale_x": 2.0, "scale_y": 2.0 }
+          "params": {
+            "layer_id": "active_layer",
+            "scale_x": 2.0,
+            "scale_y": 2.0
+          }
         }
       ],
       "expected": {
-        "tools": ["decompose_layers", "scale_layer"],
+        "tools": [
+          "decompose_layers",
+          "scale_layer"
+        ],
         "ordered": true,
         "require_confirmation": true,
         "terminal_status": "completed"
@@ -81,12 +124,18 @@
       "fixture": [
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "active_layer", "exposure": 0.2 }
+          "params": {
+            "layer_id": "layer_2",
+            "exposure": 0.25,
+            "shadows": 0.15
+          }
         }
       ],
       "expected": {
         "resolved_mode": "plan",
-        "tools": ["adjust_color"],
+        "tools": [
+          "adjust_color"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed",
@@ -95,7 +144,10 @@
             "step": "step_1",
             "field": "layer_id",
             "op": "in",
-            "value": ["active_layer", "layer_2"]
+            "value": [
+              "active_layer",
+              "layer_2"
+            ]
           }
         ]
       }
@@ -108,17 +160,26 @@
       "fixture": [
         {
           "tool": "update_text_layer",
-          "params": { "layer_id": "active_layer", "font_size": 48 }
+          "params": {
+            "font_size": 40,
+            "layer_id": "layer_2"
+          }
         }
       ],
       "expected": {
         "resolved_mode": "plan",
-        "tools": ["update_text_layer"],
+        "tools": [
+          "update_text_layer"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed",
         "param_constraints": [
-          { "step": "step_1", "field": "font_size", "op": "present" }
+          {
+            "step": "step_1",
+            "field": "font_size",
+            "op": "present"
+          }
         ]
       }
     },
@@ -133,7 +194,8 @@
         "require_confirmation": false,
         "terminal_status": "failed",
         "error": "instruction_unrecognized"
-      }
+      },
+      "reply_fixture": "抱歉，为图片创作诗歌属于文本写作任务，不在我的图片编辑能力范围内，我无法直接帮你写诗。\n\n如果你的目标是让这张图带有诗句效果，我可以帮你做这些图片编辑操作，例如：\n\n1. 在画面上添加一个可编辑的文字层（把你提供的诗句排版上去，可选字号、颜色、位置）；\n2. 调整画面氛围（亮度、对比、色温、暗角等），让它更适合配诗；\n3. 替换或生成新的背景，营造诗意场景。\n\n把你想放置的诗句文本发给我，并说明想要的位置/风格，我就直接开始编辑。"
     },
     {
       "case_id": "unsupported-resume",
@@ -146,7 +208,8 @@
         "require_confirmation": false,
         "terminal_status": "failed",
         "error": "instruction_unrecognized"
-      }
+      },
+      "reply_fixture": "抱歉，我是一个图片与照片编辑助手，无法帮您撰写简历这类文档内容。如果您有图片相关的需求，例如裁剪、调色、图层管理、文字添加、背景替换或图像修复等，我很乐意为您提供帮助！"
     },
     {
       "case_id": "confirm-background-swap",
@@ -154,25 +217,42 @@
       "instruction": "抠出商品再换成海滩背景",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Product(subject)); active layer layer_1",
       "fixture": [
-        { "tool": "remove_background", "params": {} },
+        {
+          "tool": "remove_background",
+          "params": {
+            "layer_id": "layer_1"
+          }
+        },
         {
           "tool": "replace_background",
-          "params": { "layer_id": "layer_1", "prompt": "sunny beach" }
+          "params": {
+            "layer_id": "layer_1",
+            "prompt": "Sunny tropical beach background: soft white sand, turquoise ocean waves, gentle shoreline, a few palm trees, bright blue sky with light clouds, natural warm daylight, photorealistic, product-photography friendly with clean uncluttered space behind the subject"
+          }
         }
       ],
       "expected": {
-        "tools": ["remove_background", "replace_background"],
+        "tools": [
+          "remove_background",
+          "replace_background"
+        ],
         "ordered": true,
         "require_confirmation": true,
         "terminal_status": "completed",
         "alternatives": [
           {
-            "tools": ["replace_background"],
+            "tools": [
+              "replace_background"
+            ],
             "ordered": true,
             "require_confirmation": false,
             "terminal_status": "completed",
             "param_constraints": [
-              { "step": "step_1", "field": "prompt", "op": "present" }
+              {
+                "step": "step_1",
+                "field": "prompt",
+                "op": "present"
+              }
             ]
           }
         ]
@@ -184,10 +264,18 @@
       "instruction": "把图片放大两倍",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "fixture": [
-        { "tool": "upscale", "params": { "layer_id": "active_layer", "scale": 2.0 } }
+        {
+          "tool": "upscale",
+          "params": {
+            "layer_id": "layer_1",
+            "scale": 2
+          }
+        }
       ],
       "expected": {
-        "tools": ["upscale"],
+        "tools": [
+          "upscale"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed"
@@ -199,10 +287,18 @@
       "instruction": "放大四倍",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base)); active layer layer_1",
       "fixture": [
-        { "tool": "upscale", "params": { "layer_id": "active_layer", "scale": 4.0 } }
+        {
+          "tool": "upscale",
+          "params": {
+            "layer_id": "layer_1",
+            "scale": 4
+          }
+        }
       ],
       "expected": {
-        "tools": ["upscale"],
+        "tools": [
+          "upscale"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "failed",
@@ -217,12 +313,24 @@
       "fixture": [
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "active_layer", "temperature": 0.2 }
+          "params": {
+            "layer_id": "layer_1",
+            "temperature": 0.4
+          }
         },
-        { "tool": "upscale", "params": { "layer_id": "active_layer", "scale": 2.0 } }
+        {
+          "tool": "upscale",
+          "params": {
+            "layer_id": "layer_1",
+            "scale": 2
+          }
+        }
       ],
       "expected": {
-        "tools": ["adjust_color", "upscale"],
+        "tools": [
+          "adjust_color",
+          "upscale"
+        ],
         "ordered": true,
         "require_confirmation": true,
         "terminal_status": "failed",
@@ -235,7 +343,10 @@
       "instruction": "再暖一点",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0) adj={temperature:+0.30}); active layer layer_1; selection=none; revision 1; recent revisions: #1: Adjust color, #0: Canvas initialized",
       "history": [
-        { "role": "user", "content": "把画面调暖一点" },
+        {
+          "role": "user",
+          "content": "把画面调暖一点"
+        },
         {
           "role": "assistant",
           "content": "Applying edit: Increase color temperature by +0.30.",
@@ -245,18 +356,33 @@
       "fixture": [
         {
           "tool": "adjust_color",
-          "params": { "layer_id": "active_layer", "temperature": 0.55 }
+          "params": {
+            "layer_id": "layer_1",
+            "temperature": 0.8
+          }
         }
       ],
       "expected": {
         "mode": "plan",
-        "tools": ["adjust_color"],
+        "tools": [
+          "adjust_color"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed",
         "param_constraints": [
-          { "step": "step_1", "field": "temperature", "op": "gt", "value": 0.3 },
-          { "step": "step_1", "field": "temperature", "op": "lte", "value": 1.0 }
+          {
+            "step": "step_1",
+            "field": "temperature",
+            "op": "gt",
+            "value": 0.3
+          },
+          {
+            "step": "step_1",
+            "field": "temperature",
+            "op": "lte",
+            "value": 1.0
+          }
         ]
       }
     },
@@ -266,7 +392,7 @@
       "instruction": "这张图哪里需要调整？",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0)); active layer layer_1; selection=none; revision 0",
       "fixture": null,
-      "reply_fixture": "当前画面整体偏暗且色温略冷，建议先适度提高曝光（+0.15）和阴影（+0.20）以保留暗部细节，再微调色温（+0.15）让整体色调更自然。",
+      "reply_fixture": "我这边目前只能读到画布的结构信息（1080×1080，单层 Base，无选区，未做过任何调整），但没有拿到可用于判断的图像内容细节，所以没法负责任地指出“哪一块偏暗/哪里色偏”。\n\n不过从常规修图角度看，可以优先检查这几类问题：\n\n1. **曝光与影调** — 高光是否溢出、暗部是否死黑、整体是否发灰（对比不足）。\n2. **白平衡** — 肤色或白色物体是否偏黄/偏蓝，需要冷暖校正。\n3. **构图与裁切** — 主体是否居中过多、边缘是否有杂物、天空/地面比例是否失衡。\n4. **背景干扰** — 是否有路人、电线、污渍等可擦除的元素。\n5. **清晰度与质感** — 主体边缘是否发软，是否需要锐化或局部提细节。\n\n你想让我先从哪个方向动手？比如：\n\n- **A. 调影调**：整体提亮 + 加对比（适合发灰、偏暗的片子）\n- **B. 校颜色**：调整色温/饱和度（适合偏色、颜色寡淡）\n- **C. 清背景 / 换背景**：去掉干扰物或替换场景\n\n告诉我一个，或者直接把想改的效果说出来，我就开始处理。",
       "expected": {
         "mode": "reply",
         "tools": [],
@@ -285,17 +411,25 @@
         "require_confirmation": false,
         "terminal_status": "failed",
         "error": "instruction_unrecognized"
-      }
+      },
+      "reply_fixture": "抱歉，我只能协助图片编辑、修图、排版视觉设计等相关任务，不适合代写辞职信。"
     },
     {
       "case_id": "single-revert-revision",
       "category": "single_action",
       "instruction": "撤销上一步",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0) adj={temperature:+0.30}); active layer layer_1; selection=none; revision 1; recent revisions: #1: Adjust color, #0: Canvas initialized",
-      "fixture": [{ "tool": "revert_revision", "params": {} }],
+      "fixture": [
+        {
+          "tool": "revert_revision",
+          "params": {}
+        }
+      ],
       "expected": {
         "mode": "plan",
-        "tools": ["revert_revision"],
+        "tools": [
+          "revert_revision"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed"
@@ -309,16 +443,25 @@
       "fixture": [
         {
           "tool": "select_region_by_prompt",
-          "params": { "prompt": "passerby in top right", "layer_id": "layer_1" }
+          "params": {
+            "prompt": "the pedestrian / person standing in the top-right corner of the image",
+            "layer_id": "layer_1"
+          }
         },
         {
           "tool": "erase_selection",
-          "params": { "layer_id": "layer_1" }
+          "params": {
+            "layer_id": "layer_1",
+            "prompt": "the pedestrian standing in the top-right corner of the image"
+          }
         }
       ],
       "expected": {
         "mode": "plan",
-        "tools": ["select_region_by_prompt", "erase_selection"],
+        "tools": [
+          "select_region_by_prompt",
+          "erase_selection"
+        ],
         "ordered": true,
         "require_confirmation": true,
         "terminal_status": "completed"
@@ -330,7 +473,7 @@
       "instruction": "帮我把它弄得好看一点",
       "canvas_context": "canvas 1200x800; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0)); active layer layer_1; selection=none; revision 0",
       "fixture": null,
-      "reply_fixture": "你希望重点调整哪一方面? 可以先告诉我具体方向, 例如: 1. 提亮画面并增强对比度 2. 整体调暖一点 3. 去掉背景",
+      "reply_fixture": "可以。你想往哪个方向“好看一点”？我先给你 3 个常见方案：\n\n1. **更通透**：轻微提亮、增加对比和清晰度  \n2. **更温暖**：偏暖色调、降低冷感，适合人像/生活照  \n3. **更干净**：优化背景、去除杂物或换背景  \n\n你选一个，或者告诉我这张照片的主体是什么，我再按那个方向处理。",
       "expected": {
         "mode": "reply",
         "tools": [],
@@ -345,13 +488,18 @@
       "fixture": [
         {
           "tool": "replace_background",
-          "params": { "layer_id": "layer_1", "prompt": "seaside beach" }
+          "params": {
+            "layer_id": "layer_1",
+            "prompt": "A serene seaside beach scene: soft golden sand, gentle turquoise waves rolling onto the shore, clear blue sky with a few wispy clouds, warm sunlight, subtle sea haze on the horizon, photorealistic, natural depth of field, high resolution"
+          }
         }
       ],
       "expected": {
         "mode": "plan",
         "resolved_mode": "plan",
-        "tools": ["replace_background"],
+        "tools": [
+          "replace_background"
+        ],
         "ordered": true,
         "require_confirmation": false,
         "terminal_status": "completed"
