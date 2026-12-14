@@ -1,6 +1,6 @@
 {
-  "model": "codex/gpt-6.1-sol",
-  "recorded_at": "2026-11-27T05:03:59.641157+00:00",
+  "model": "qwen-token-plan/qwen3.8-flash",
+  "recorded_at": "2026-12-14T07:19:07.636787+00:00",
   "categories": [
     "ambiguous_target",
     "clarification",
@@ -15,7 +15,7 @@
     "single-flip": "passed",
     "single-crop": "passed",
     "multi-remove-and-warm": "passed",
-    "multi-decompose-and-scale": "passed",
+    "multi-decompose-and-scale": "failed",
     "ambiguous-brighten": "passed",
     "ambiguous-text-size": "passed",
     "unsupported-poem": "passed",
@@ -27,7 +27,7 @@
     "multi-turn-warmer": "passed",
     "reply-photo-advice": "passed",
     "unsupported-resignation-letter": "passed",
-    "single-revert-revision": "passed",
+    "single-revert-revision": "failed",
     "multi-select-and-erase": "passed",
     "reply-ambiguous-aesthetic": "passed",
     "explicit-background-optimize": "passed",
