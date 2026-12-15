@@ -140,7 +140,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
 
 app = FastAPI(
     title=settings.project_name,
-    version="0.1.0",
+    version="0.2.0",
     description="Commercial-grade AI Photo Editing Agent Backend API",
     lifespan=lifespan,
     docs_url="/docs" if settings.debug else None,

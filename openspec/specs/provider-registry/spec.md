@@ -64,10 +64,10 @@ The system SHALL expose the currently available visual tasks and their serving p
 - **THEN** it MUST NOT contain API keys, tokens, or full credential-bearing URLs.
 
 ### Requirement: NVIDIA genai image protocol
-The system SHALL support providers configured with the `nvidia-genai` wire protocol, sending `{prompt, width, height, seed, steps}` to `{base_url}/genai/{model}` and decoding base64 `artifacts`. For multiple candidates, the provider MUST issue one request per candidate concurrently via `asyncio.gather` over the shared HTTP/2 client while preserving order. Models containing `schnell` MUST use 4 steps; others MUST default to 50 steps.
+The system SHALL support providers configured with the `nvidia-genai` wire protocol for both image generation (`{base_url}/genai/{model}`) and hosted CV OCR (`{base_url}/cv/{ocr_model}`). For legacy `flux.1-*` models, generation requests SHALL send `{prompt, width, height, seed, steps}` (`4` steps for `schnell`, `50` otherwise). For `flux.2-*` and `flux-3-*` (`klein`) models, generation requests SHALL send `{prompt, width, height}` without `seed` or `steps` fields forbidden by upstream validation, and SHALL align decoded `artifacts` to the requested `(width, height)`. When `ocr` is declared on a `nvidia-genai` provider, it SHALL send `{"input": [{"type": "image_url", "url": data_uri}]}` to `{base_url}/cv/{ocr_model}` (defaulting to `nvidia/nemotron-ocr-v1` when `task_models["ocr"]` is unset) and normalize polygon detections into pixel-space text boxes.
 
 #### Scenario: Genai request shape
-- **WHEN** a `nvidia-genai` provider generates one image from a prompt with explicit width and height
+- **WHEN** a `nvidia-genai` provider generates one image from a legacy `flux.1-*` model with explicit width and height
 - **THEN** it MUST POST to `{base_url}/genai/{model}` with `prompt`, `width`, `height`, `seed`, and `steps` only.
 
 #### Scenario: Artifacts are decoded
@@ -79,16 +79,24 @@ The system SHALL support providers configured with the `nvidia-genai` wire proto
 - **THEN** the provider MUST issue one upstream request per candidate concurrently via `asyncio.gather` over the shared HTTP client and return every decoded image in order.
 
 #### Scenario: Step count follows the model
-- **WHEN** the configured model identifier contains `schnell`
+- **WHEN** the configured legacy `flux.1-*` model identifier contains `schnell`
 - **THEN** the request MUST use 4 steps; otherwise it MUST use 50.
 
 #### Scenario: Unsupported task
-- **WHEN** a `nvidia-genai` provider is asked to execute a task other than generation
+- **WHEN** a `nvidia-genai` provider is asked to execute a task other than generation or OCR
 - **THEN** the request MUST fail with a safe reason instead of sending a genai generation request.
 
 #### Scenario: Upstream denies the request
 - **WHEN** the genai endpoint responds with an authorization or not-found error, or with no usable image payload
 - **THEN** the system MUST record a credential-free fallback reason and, in hybrid mode, fall back to the mock provider.
+
+#### Scenario: FLUX.2 / FLUX-3 klein generation omits forbidden fields
+- **WHEN** a `nvidia-genai` provider configured with `black-forest-labs/flux.2-klein-4b` or `black-forest-labs/flux-3-image-klein` generates an image
+- **THEN** it MUST POST `{prompt, width, height}` to `{base_url}/genai/{model}` without `seed` and decode the `SUCCESS` base64 artifact.
+
+#### Scenario: Hosted NIM CV OCR normalizes polygon text detections
+- **WHEN** a `nvidia-genai` provider declaring `ocr` executes OCR against `{base_url}/cv/{ocr_model}`
+- **THEN** it MUST parse `data[*].text_detections[*]` (`text_prediction` and normalized `bounding_box.points`) into source-pixel text boxes with confidence filtering.
 
 ### Requirement: Hosted task provider protocol
 
@@ -204,14 +212,14 @@ The system SHALL enforce a configurable distributed concurrency limit across wor
 - **THEN** a new asynchronous request MUST be rejected with a stable quota error and MUST NOT create a run.
 
 ### Requirement: DashScope image generation protocol
-The system SHALL support text-to-image generation through a provider configured with the `dashscope` wire protocol. A generation request MUST be sent to the provider's `multimodal-generation` endpoint with a single `user` message whose content carries exactly one `text` part and no image part, and MUST name a generation model configured for the `generate` task. Parameters SHALL carry the requested image count as `n`, a `{width}*{height}` size string within the provider's supported bounds, and a disabled watermark. The provider SHALL decode every image URL returned in the response's choice content into image bytes and MUST return them in response order.
+The system SHALL support text-to-image and multi-reference conditional image generation through a provider configured with the `dashscope` wire protocol. A generation request MUST be sent to the provider's `multimodal-generation` endpoint with a single `user` message whose content carries ordered `image` data-URI parts for each supplied `reference_images` entry (when present) followed by one `text` prompt part, and MUST name a generation model configured for the `generate` task. Parameters SHALL carry the requested image count as `n`, a `{width}*{height}` size string clamped within the provider's `[512, 2048]` bounds, and a disabled watermark. The provider SHALL decode every image URL returned in the response's choice content into image bytes in response order, align each candidate to the caller's requested `(width, height)` when upstream output dimensions differ (preserving exact bytes when dimensions already match), ignore empty or null `code` fields on successful JSON payloads, map DashScope `Throttling*` / `*RateQuota*` / `LimitRequests` / `TooManyRequests` error codes across synchronous and asynchronous flows to retryable `RATE_LIMITED` errors, and mark temporary result-URL download timeouts, HTTP `429`, and HTTP `>= 500` responses as retryable.
 
 #### Scenario: Text prompt produces candidates
 - **WHEN** a `dashscope` provider declaring `generate` receives a prompt, width, height, and count
 - **THEN** it MUST return the decoded image bytes for every candidate in the upstream response
 
 #### Scenario: Generation request carries no image
-- **WHEN** the provider builds a generation request
+- **WHEN** the provider builds a text-only generation request without `reference_images`
 - **THEN** the message content MUST contain only the text prompt and MUST NOT include an image part
 
 #### Scenario: Multiple candidates requested
@@ -225,6 +233,18 @@ The system SHALL support text-to-image generation through a provider configured 
 #### Scenario: Upstream rejection is safe
 - **WHEN** the generation endpoint returns a rate-limit, credential, server, or malformed response
 - **THEN** the provider MUST raise a credential-free, categorized error so the router can retry or continue to the next provider
+
+#### Scenario: Output dimensions align to requested width and height
+- **WHEN** a `dashscope` generation request specifies `(width, height)` that is scaled by `_fit_size` (such as `< 512`) or upstream returns native bucket dimensions differing from `(width, height)` (such as during multi-reference generation)
+- **THEN** the provider MUST resize each returned candidate cleanly to `(width, height)` while leaving already-matching output bytes untouched.
+
+#### Scenario: Empty error code on HTTP 200 succeeds while Throttling codes are retryable
+- **WHEN** DashScope returns `"code": ""` or `"code": null` alongside valid output choices, or returns a `Throttling*` / `*RateQuota*` error code in `_request`, `submit_async`, or `poll_async`
+- **THEN** empty/null `code` fields MUST NOT raise an error, and `Throttling*` / `*RateQuota*` error codes MUST raise `AdapterError(RATE_LIMITED, retryable=True)`.
+
+#### Scenario: Transient result download failure is retryable
+- **WHEN** downloading a DashScope output image URL encounters a timeout, HTTP `429`, or HTTP `>= 500`
+- **THEN** the provider MUST raise a retryable `AdapterError` (`TIMEOUT`, `RATE_LIMITED`, or `REQUEST_FAILED` respectively).
 
 ### Requirement: Budget profile routes image work to DashScope
 The budget provider profile SHALL configure the DashScope provider to serve `generate` and `inpaint`, and SHALL configure the local CV provider to serve `remove_background`, `segment`, `ocr`, `decompose_layers`, `relight`, and `upscale`. The DashScope provider MUST use the generation model for `generate` and the edit model for `inpaint`, both configurable. When generation through DashScope fails, the router SHALL continue with the next configured generation provider before any mock fallback, and the capability report SHALL show the resulting task-to-provider assignment.
@@ -351,3 +371,10 @@ All HTTP provider adapters SHALL reuse a worker-scoped shared `httpx.AsyncClient
 #### Scenario: DashScope submits with async header and polls to completion
 - **WHEN** `DashScopeAdapter` runs in async mode
 - **THEN** it MUST send `X-DashScope-Async: enable`, record the returned `task_id` in `ToolRun.result_data["_runtime"]`, release the worker slot via ARQ `_defer_by` with a unique `_job_id`, and download output images once the upstream task reports `SUCCEEDED`.
+
+### Requirement: Remote ONNX super-resolution via `remote-sam`
+When `SAM_REMOTE_URL` is configured, the auto-registered `remote-sam` provider (`priority=15`) SHALL declare `upscale` in addition to `segment` and `remove_background`, calling `POST {SAM_REMOTE_URL}/images/upscale` backed by pure-CPU tiled Real-ESRGAN ONNX super-resolution while preserving RGBA transparency and exact requested target dimensions.
+
+#### Scenario: Mac lite mode serves real upscale via remote ONNX service
+- **WHEN** `SAM_REMOTE_URL` is configured and optional local CV packages (`--extra cv`) are absent
+- **THEN** `GET /api/providers/capabilities` MUST report `remote-sam` for `upscale` (`resolves_to_mock: false`) and `VisionTask.UPSCALE` MUST return super-resolved PNG bytes at `round(width * scale) x round(height * scale)`.

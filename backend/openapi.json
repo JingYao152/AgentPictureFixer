@@ -3,7 +3,7 @@
   "info": {
     "title": "AI Photo Studio",
     "description": "Commercial-grade AI Photo Editing Agent Backend API",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/api/auth/send-code": {

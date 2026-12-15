@@ -1,6 +1,6 @@
 [project]
 name = "ai-photo-studio-backend"
-version = "0.1.0"
+version = "0.2.0"
 description = "Commercial-grade AI Photo Editing Agent Backend"
 license = "MIT"
 requires-python = ">=3.13"
