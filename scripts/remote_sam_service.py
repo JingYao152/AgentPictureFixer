@@ -1,9 +1,10 @@
-"""Standalone remote SAM & Local-CV ONNX inference microservice.
+"""Standalone remote SAM, Cutout & Real-ESRGAN ONNX inference microservice.
 
 Deploys on a dedicated compute server (e.g. xlpr8) so development workstations
 (such as macOS laptops / Mac mini) do not load 500MB-1GB+ ONNX / rembg sessions
 into local RAM while preserving sub-20ms browser WebGPU hover segmentation and
-OpenAI-compatible `/images/segment` & `/images/remove-background` endpoints.
+OpenAI-compatible `/images/segment`, `/images/remove-background`, and
+`/images/upscale` endpoints.
 """
 
 from __future__ import annotations
@@ -57,21 +58,33 @@ DECODER_PATH = Path(
     )
 ).expanduser()
 API_KEY = os.environ.get("SAM_API_KEY", "").strip()
+REALESRGAN_PATH = Path(
+    os.environ.get(
+        "REALESRGAN_ONNX_PATH",
+        str(SVC_ROOT / "models" / "realesr-general-x4v3.onnx"),
+    )
+).expanduser()
 INTRA_THREADS = max(1, int(os.environ.get("SAM_ONNX_THREADS", "16")))
 MAX_CONCURRENCY = max(1, int(os.environ.get("SAM_MAX_CONCURRENCY", "3")))
 CACHE_LIMIT = max(4, int(os.environ.get("SAM_CACHE_LIMIT", "64")))
+UPSCALE_TILE_SIZE = max(64, int(os.environ.get("SAM_UPSCALE_TILE_SIZE", "256")))
+UPSCALE_TILE_PAD = max(0, int(os.environ.get("SAM_UPSCALE_TILE_PAD", "16")))
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_BASE64_CHARS = ((MAX_IMAGE_BYTES + 2) // 3) * 4 + 128
 MAX_REQUEST_BODY_BYTES = 36 * 1024 * 1024
 MAX_IMAGE_PIXELS = 64 * 1024 * 1024
+MAX_UPSCALE_OUTPUT_PIXELS = 16 * 1024 * 1024
+MAX_ONNX_SR_INTERMEDIATE_PIXELS = 16 * 1024 * 1024
 TARGET_HW = (684, 1024)
 
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 _lock = threading.Lock()
 _rembg_lock = threading.Lock()
+_upscale_lock = threading.Lock()
 _encoder_sess: ort.InferenceSession | None = None
 _decoder_sess: ort.InferenceSession | None = None
+_upscale_sess: ort.InferenceSession | None = None
 _rembg_sess: Any = None
 _raw_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _inflight_events: dict[str, threading.Event] = {}
@@ -569,6 +582,173 @@ def _remove_background_b64_sync(image_data: bytes) -> str:
     return base64.b64encode(cutout_png).decode("ascii")
 
 
+def _get_upscale_session() -> ort.InferenceSession:
+    """Initialize and return the singleton CPU Real-ESRGAN ONNX session.
+
+    Returns:
+        Configured `CPUExecutionProvider` ONNX session.
+
+    Raises:
+        RuntimeError: When `REALESRGAN_PATH` is absent on disk.
+    """
+    global _upscale_sess
+    with _upscale_lock:
+        if _upscale_sess is None:
+            if not REALESRGAN_PATH.is_file():
+                raise RuntimeError(f"Real-ESRGAN ONNX missing: {REALESRGAN_PATH}")
+            so = ort.SessionOptions()
+            so.intra_op_num_threads = INTRA_THREADS
+            so.inter_op_num_threads = 1
+            _upscale_sess = ort.InferenceSession(
+                str(REALESRGAN_PATH),
+                sess_options=so,
+                providers=["CPUExecutionProvider"],
+            )
+        return _upscale_sess
+
+
+def _upscale_tiled_rgb_x4(
+    rgb_uint8: np.ndarray, sess: ort.InferenceSession
+) -> np.ndarray:
+    """Run 4x Real-ESRGAN super-resolution over RGB tiles on CPU.
+
+    Pads in `uint8` and converts only one bounded tile at a time to `float32`,
+    aligning each padded tile to a multiple of 4 pixels so both SRVGGNetCompact
+    and RRDBNet/SwinIR 4x ONNX exports succeed on arbitrary odd dimensions.
+
+    Args:
+        rgb_uint8: Source RGB array of shape `(H, W, 3)` with `uint8` values.
+        sess: Initialized Real-ESRGAN ONNX session (`[1, 3, H, W]` float32 `[0, 1]`).
+
+    Returns:
+        Super-resolved RGB `uint8` array of shape `(H * 4, W * 4, 3)`.
+    """
+    orig_h, orig_w = int(rgb_uint8.shape[0]), int(rgb_uint8.shape[1])
+    pad = UPSCALE_TILE_PAD
+    pad_mode = "reflect" if (orig_h > pad and orig_w > pad) else "edge"
+    padded_u8 = (
+        np.pad(rgb_uint8, ((pad, pad), (pad, pad), (0, 0)), mode=pad_mode)
+        if pad > 0
+        else rgb_uint8
+    )
+    out_hwc = np.empty((orig_h * 4, orig_w * 4, 3), dtype=np.uint8)
+    in_name = sess.get_inputs()[0].name
+    tile = UPSCALE_TILE_SIZE
+
+    for y in range(0, orig_h, tile):
+        cur_h = min(tile, orig_h - y)
+        for x in range(0, orig_w, tile):
+            cur_w = min(tile, orig_w - x)
+            patch_u8 = padded_u8[y : y + cur_h + 2 * pad, x : x + cur_w + 2 * pad, :]
+            ph, pw = int(patch_u8.shape[0]), int(patch_u8.shape[1])
+            align_h = (-ph) % 4
+            align_w = (-pw) % 4
+            if align_h or align_w:
+                patch_u8 = np.pad(
+                    patch_u8,
+                    ((0, align_h), (0, align_w), (0, 0)),
+                    mode="edge",
+                )
+            patch_f32 = (
+                np.transpose(patch_u8.astype(np.float32), (2, 0, 1))[None, :, :, :]
+                / 255.0
+            )
+            sr_patch = np.asarray(
+                sess.run(None, {in_name: patch_f32})[0],
+                dtype=np.float32,
+            )
+            cropped = sr_patch[
+                0,
+                :,
+                pad * 4 : (pad + cur_h) * 4,
+                pad * 4 : (pad + cur_w) * 4,
+            ]
+            tile_hwc = (
+                np.transpose(np.clip(cropped, 0.0, 1.0), (1, 2, 0)) * 255.0 + 0.5
+            ).astype(np.uint8)
+            out_hwc[y * 4 : (y + cur_h) * 4, x * 4 : (x + cur_w) * 4, :] = tile_hwc
+
+    return out_hwc
+
+
+def _upscale_sync(image_data: bytes, scale: float) -> bytes:
+    """Upscale an image with Real-ESRGAN ONNX on CPU while preserving alpha.
+
+    Args:
+        image_data: Raw encoded input image bytes.
+        scale: Requested magnification factor (`1.0 < scale <= 8.0` uses ONNX SR;
+            `0.1 <= scale <= 1.0` uses Lanczos downsampling).
+
+    Returns:
+        Upscaled PNG bytes at exact `(round(w * scale), round(h * scale))`.
+
+    Raises:
+        ValueError: When `scale` or pixel dimensions exceed safety bounds.
+    """
+    if not (0.1 <= scale <= 8.0):
+        raise ValueError("Scale factor must be between 0.1 and 8.0")
+    try:
+        with Image.open(io.BytesIO(image_data)) as opened:
+            orig_w, orig_h = opened.size
+            if orig_w <= 0 or orig_h <= 0 or orig_w * orig_h > MAX_IMAGE_PIXELS:
+                raise ValueError("Image pixel dimensions exceed safety limit")
+            has_alpha = "A" in opened.getbands() or (
+                opened.mode == "P" and "transparency" in opened.info
+            )
+            rgba_or_rgb = opened.convert("RGBA" if has_alpha else "RGB")
+    except (Image.DecompressionBombError, OSError) as exc:
+        raise ValueError("Invalid or unsupported image") from exc
+
+    target_w = max(1, round(orig_w * scale))
+    target_h = max(1, round(orig_h * scale))
+    if target_w * target_h > MAX_UPSCALE_OUTPUT_PIXELS:
+        raise ValueError("Requested upscale output dimensions exceed pixel cap")
+
+    if scale > 1.0:
+        if (orig_w * 4) * (orig_h * 4) > MAX_ONNX_SR_INTERMEDIATE_PIXELS:
+            raise ValueError(
+                "Input image dimensions exceed remote Real-ESRGAN intermediate cap"
+            )
+        sess = _get_upscale_session()
+        rgb_img = rgba_or_rgb.convert("RGB") if has_alpha else rgba_or_rgb
+        sr_rgb_arr = _upscale_tiled_rgb_x4(np.asarray(rgb_img, dtype=np.uint8), sess)
+        sr_rgb = Image.fromarray(sr_rgb_arr, mode="RGB")
+        if sr_rgb.size != (target_w, target_h):
+            sr_rgb = sr_rgb.resize(
+                (target_w, target_h), resample=Image.Resampling.LANCZOS
+            )
+        if has_alpha:
+            alpha = rgba_or_rgb.getchannel("A").resize(
+                (target_w, target_h), resample=Image.Resampling.LANCZOS
+            )
+            out_img = sr_rgb.convert("RGBA")
+            out_img.putalpha(alpha)
+        else:
+            out_img = sr_rgb
+    else:
+        out_img = rgba_or_rgb.resize(
+            (target_w, target_h), resample=Image.Resampling.LANCZOS
+        )
+
+    buf = io.BytesIO()
+    out_img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _upscale_b64_sync(image_data: bytes, scale: float) -> str:
+    """Upscale an image and base64-encode the resulting PNG off the event loop.
+
+    Args:
+        image_data: Raw input image bytes.
+        scale: Requested magnification factor.
+
+    Returns:
+        Base64-encoded PNG string.
+    """
+    upscaled_png = _upscale_sync(image_data, scale)
+    return base64.b64encode(upscaled_png).decode("ascii")
+
+
 class SegmentPoint(BaseModel):
     """Single click point prompt for `/images/segment`."""
 
@@ -590,6 +770,14 @@ class RemoveBackgroundRequest(BaseModel):
     """OpenAI-compatible `/images/remove-background` request payload."""
 
     image: str
+    model: str | None = None
+
+
+class UpscaleRequest(BaseModel):
+    """OpenAI-compatible `/images/upscale` request payload."""
+
+    image: str
+    scale: float = Field(default=2.0, gt=0.0, le=8.0)
     model: str | None = None
 
 
@@ -651,6 +839,8 @@ async def health() -> dict[str, Any]:
         "status": "ok",
         "encoder_loaded": _encoder_sess is not None,
         "decoder_loaded": _decoder_sess is not None,
+        "upscaler_available": REALESRGAN_PATH.is_file(),
+        "upscaler_loaded": _upscale_sess is not None,
         "onnx_threads": INTRA_THREADS,
         "max_concurrency": MAX_CONCURRENCY,
         "cached_embeddings": len(_raw_cache),
@@ -813,3 +1003,43 @@ async def openai_compatible_remove_background(
             detail="Invalid or unsupported image",
         ) from None
     return {"image": cutout_b64}
+
+
+@app.post("/images/upscale", dependencies=[Depends(verify_api_key)])
+async def openai_compatible_upscale(payload: UpscaleRequest) -> dict[str, Any]:
+    """Execute Real-ESRGAN ONNX super-resolution (`OpenAICompatibleAdapter` contract).
+
+    Args:
+        payload: Base64/data-URI image payload and magnification `scale`.
+
+    Returns:
+        Dictionary with base64 PNG `image`.
+
+    Raises:
+        HTTPException: 400 when image bytes or dimensions are invalid.
+    """
+    try:
+        image_bytes = await asyncio.to_thread(_decode_image_input, payload.image)
+    except Exception:
+        logger.warning("Rejected invalid /images/upscale payload", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image data URI",
+        ) from None
+    try:
+        upscaled_b64 = await _run_inference(
+            _upscale_b64_sync, image_bytes, float(payload.scale)
+        )
+    except RuntimeError as exc:
+        logger.error("Remote Real-ESRGAN ONNX unavailable: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Real-ESRGAN ONNX model is unavailable on remote service",
+        ) from None
+    except ValueError as exc:
+        logger.warning("Rejected invalid /images/upscale image", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc) or "Invalid or unsupported image",
+        ) from None
+    return {"image": upscaled_b64}

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 import contextlib
 import hashlib
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pyvips
 
@@ -75,6 +75,9 @@ def _entry_text(entry: dict[str, Any]) -> str:
         value = entry.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
+    prediction = entry.get("text_prediction")
+    if isinstance(prediction, dict):
+        return _entry_text(cast("dict[str, Any]", prediction))
     return ""
 
 
@@ -91,6 +94,9 @@ def _entry_confidence(entry: dict[str, Any]) -> float | None:
         value = _number(entry.get(key))
         if value is not None:
             return value
+    prediction = entry.get("text_prediction")
+    if isinstance(prediction, dict):
+        return _entry_confidence(cast("dict[str, Any]", prediction))
     return None
 
 
@@ -132,9 +138,15 @@ def _box_from_mapping(
     x = _number(value.get("x"))
     y = _number(value.get("y"))
     width = _number(value.get("width"))
+    if width is None:
+        width = _number(value.get("w"))
     height = _number(value.get("height"))
+    if height is None:
+        height = _number(value.get("h"))
     if x is not None and y is not None and width is not None and height is not None:
         return (x, y, x + width, y + height)
+    if "points" in value:
+        return _box_from_value(value["points"])
     return None
 
 
@@ -151,6 +163,20 @@ def _box_from_value(value: object) -> tuple[float, float, float, float] | None:
         return _box_from_mapping(cast("dict[str, Any]", value))
     sequence = _sequence(value)
     if sequence is None or not sequence:
+        return None
+
+    if all(isinstance(item, dict) for item in sequence):
+        point_dicts = [cast("dict[str, Any]", item) for item in sequence]
+        pairs = [
+            (x, y)
+            for pt in point_dicts
+            if (x := _number(pt.get("x"))) is not None
+            and (y := _number(pt.get("y"))) is not None
+        ]
+        if pairs and len(pairs) == len(point_dicts):
+            xs_dict = [pair[0] for pair in pairs]
+            ys_dict = [pair[1] for pair in pairs]
+            return (min(xs_dict), min(ys_dict), max(xs_dict), max(ys_dict))
         return None
 
     if all(_sequence(item) is not None for item in sequence):
@@ -218,6 +244,8 @@ def _collect_entries(payload: Any) -> list[dict[str, Any]]:  # ruff: ignore[any-
     for key in (
         "texts",
         "text_blocks",
+        "text_detections",
+        "quad_boxes",
         "results",
         "lines",
         "blocks",
@@ -228,15 +256,38 @@ def _collect_entries(payload: Any) -> list[dict[str, Any]]:  # ruff: ignore[any-
         value = mapping.get(key)
         if isinstance(value, list):
             items = cast("list[Any]", value)
-            return [
+            dicts = [
                 cast("dict[str, Any]", item) for item in items if isinstance(item, dict)
             ]
+            flattened: list[dict[str, Any]] = []
+            for item_dict in dicts:
+                nested_detections = item_dict.get("text_detections")
+                if isinstance(nested_detections, list):
+                    flattened.extend(
+                        cast("dict[str, Any]", det)
+                        for det in cast("list[Any]", nested_detections)
+                        if isinstance(det, dict)
+                    )
+                else:
+                    flattened.append(item_dict)
+            return flattened
         if isinstance(value, dict):
             nested = _collect_entries(value)
             if nested:
                 return nested
 
-    if any(key in mapping for key in ("text", "content", "bbox", "box", "points")):
+    if any(
+        key in mapping
+        for key in (
+            "text",
+            "content",
+            "text_prediction",
+            "bbox",
+            "box",
+            "bounding_box",
+            "points",
+        )
+    ):
         return [mapping]
     return []
 
@@ -245,6 +296,8 @@ def extract_text_boxes(
     payload: Any,  # ruff: ignore[any-type]
     width: int,
     height: int,
+    *,
+    coordinate_space: Literal["auto", "normalized", "pixel"] = "auto",
 ) -> list[dict[str, Any]]:
     """Parse provider OCR payloads into normalized source-pixel boxes.
 
@@ -252,10 +305,20 @@ def extract_text_boxes(
         payload: Decoded provider JSON payload.
         width: Source image width.
         height: Source image height.
+        coordinate_space: Explicit coordinate space override (`"normalized"` for
+            NVIDIA NIM polygons, `"pixel"` for pixel-space OCR outputs, or
+            `"auto"` to infer from schema markers before range fallback).
 
     Returns:
         Normalized text boxes, filtered and clamped to the source image.
     """
+    is_florence_quad_payload = (
+        isinstance(payload, dict)
+        and isinstance(payload.get("results"), dict)
+        and isinstance(
+            cast("dict[str, Any]", payload["results"]).get("quad_boxes"), list
+        )
+    )
     boxes: list[dict[str, Any]] = []
     for entry in _collect_entries(payload):
         text = _entry_text(entry)
@@ -264,7 +327,15 @@ def extract_text_boxes(
             continue
         left, top, right, bottom = box
         values = (left, top, right, bottom)
-        if max(abs(value) for value in values) <= 1.0:
+        entry_space = coordinate_space
+        if entry_space == "auto":
+            if "text_prediction" in entry:
+                entry_space = "normalized"
+            elif is_florence_quad_payload or ("w" in entry and "h" in entry):
+                entry_space = "pixel"
+        if entry_space == "normalized" or (
+            entry_space == "auto" and max(abs(value) for value in values) <= 1.0
+        ):
             left, right = left * width, right * width
             top, bottom = top * height, bottom * height
         confidence = _entry_confidence(entry)

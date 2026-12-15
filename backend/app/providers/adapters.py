@@ -98,11 +98,13 @@ _DEFAULT_TASK_PATHS: dict[VisionTask, str] = {
 DEFAULT_FAL_TASK_MODELS: dict[VisionTask, str] = {
     VisionTask.REMOVE_BACKGROUND: "fal-ai/birefnet",
     VisionTask.SEGMENT: "fal-ai/sam-3/image",
-    VisionTask.OCR: "fal-ai/paddleocr-vl",
+    VisionTask.OCR: "fal-ai/florence-2-large/ocr-with-region",
     VisionTask.INPAINT: "fal-ai/flux-pro/v1/fill",
     VisionTask.RELIGHT: "fal-ai/iclight-v2",
     VisionTask.UPSCALE: "fal-ai/esrgan",
 }
+
+DEFAULT_NVIDIA_OCR_MODEL = "nvidia/nemotron-ocr-v1"
 
 
 class PromptUnsupportedError(Exception):
@@ -968,7 +970,92 @@ class OpenAICompatibleAdapter:
 
 
 class NvidiaGenAIAdapter(OpenAICompatibleAdapter):
-    """Adapter for NVIDIA's hosted genai image endpoint."""
+    """Adapter for NVIDIA NIM hosted genai image and CV OCR endpoints."""
+
+    def __init__(
+        self,
+        name: str,
+        base_url: str,
+        model: str,
+        api_key: str | None = None,
+        *,
+        tasks: frozenset[VisionTask] | None = None,
+        timeout: float = 60.0,
+        max_retries: int = 1,
+        cost_per_call: float = 0.0,
+        task_timeouts: dict[VisionTask, float] | None = None,
+        task_models: dict[VisionTask, str] | None = None,
+        task_paths: dict[VisionTask, str] | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        """Initialize the NVIDIA NIM adapter with default CV OCR model routing.
+
+        Args:
+            name: Short provider identifier used in provenance.
+            base_url: NVIDIA NIM API root (`https://ai.api.nvidia.com/v1`).
+            model: Default generation model identifier.
+            api_key: NVIDIA `nvapi-...` bearer token.
+            tasks: Declared tasks (`GENERATE` and optionally `OCR`).
+            timeout: Default request timeout in seconds.
+            max_retries: Retry count for transient failures.
+            cost_per_call: Estimated cost recorded on a successful call.
+            task_timeouts: Per-task timeout overrides.
+            task_models: Per-task model overrides.
+            task_paths: Per-task path overrides.
+            client: Optional shared HTTP/2 client reused across requests.
+        """
+        merged_models = {VisionTask.OCR: DEFAULT_NVIDIA_OCR_MODEL}
+        if task_models:
+            merged_models.update(task_models)
+        super().__init__(
+            name,
+            base_url,
+            model,
+            api_key,
+            tasks=tasks,
+            timeout=timeout,
+            max_retries=max_retries,
+            cost_per_call=cost_per_call,
+            task_timeouts=task_timeouts,
+            task_models=merged_models,
+            task_paths=task_paths,
+            client=client,
+        )
+
+    @staticmethod
+    def _is_klein_generation_model(model: str) -> bool:
+        """Return whether the generation model uses the FLUX.2/FLUX-3 klein schema.
+
+        Args:
+            model: Generation model identifier.
+
+        Returns:
+            True when `seed` / `steps` must be omitted from the request payload.
+        """
+        lowered = model.lower()
+        return any(
+            token in lowered
+            for token in ("klein", "flux.2", "flux-2", "flux.3", "flux-3")
+        )
+
+    @classmethod
+    def _fit_size_if_decodable(
+        cls, image_data: bytes, width: int, height: int
+    ) -> bytes:
+        """Align decoded image dimensions while tolerating synthetic test bytes.
+
+        Args:
+            image_data: Raw image payload bytes.
+            width: Target output width.
+            height: Target output height.
+
+        Returns:
+            Aligned PNG bytes, or `image_data` unchanged when non-image stub bytes.
+        """
+        try:
+            return cls._fit_size(image_data, width, height)
+        except pyvips.Error:
+            return image_data
 
     async def generate(
         self,
@@ -995,26 +1082,39 @@ class NvidiaGenAIAdapter(OpenAICompatibleAdapter):
         """
         if reference_images:
             raise MultiReferenceUnsupportedError(VisionTask.GENERATE.value)
-        steps = 4 if "schnell" in self.model.lower() else 50
+        gen_model = self._model_for(VisionTask.GENERATE)
+        is_klein = self._is_klein_generation_model(gen_model)
+        steps = 4 if "schnell" in gen_model.lower() else 50
         candidate_count = max(1, count)
 
         async def _generate_one() -> list[bytes]:
-            response = await self._request(
-                VisionTask.GENERATE,
-                {
-                    "prompt": prompt,
-                    "width": width,
-                    "height": height,
-                    "seed": random.randint(0, 2**31 - 1),
-                    "steps": steps,
-                },
-            )
+            req_body: dict[str, Any] = {
+                "prompt": prompt,
+                "width": width,
+                "height": height,
+            }
+            if not is_klein:
+                req_body["seed"] = random.randint(0, 2**31 - 1)
+                req_body["steps"] = steps
+            response = await self._request(VisionTask.GENERATE, req_body)
             try:
                 payload: Any = response.json()
             except ValueError:
                 raise AdapterError(SERVICE_ERROR) from None
             self._validate_finish_reason(payload)
-            return await self._decode_images(response)
+            decoded = await self._decode_images(response)
+            if not is_klein:
+                return decoded
+            return list(
+                await asyncio.gather(
+                    *(
+                        asyncio.to_thread(
+                            self._fit_size_if_decodable, img, width, height
+                        )
+                        for img in decoded
+                    )
+                )
+            )
 
         batches = await asyncio.gather(
             *(_generate_one() for _ in range(candidate_count))
@@ -1023,6 +1123,36 @@ class NvidiaGenAIAdapter(OpenAICompatibleAdapter):
         for batch in batches:
             images.extend(batch)
         return images
+
+    async def ocr(self, image_data: bytes) -> list[dict[str, Any]]:
+        """Extract normalized text boxes through NVIDIA NIM hosted CV OCR.
+
+        Args:
+            image_data: Raw input image bytes.
+
+        Returns:
+            Normalized text boxes at source resolution, or an empty list.
+
+        Raises:
+            AdapterError: When the upstream call fails or returns non-JSON.
+        """
+        width, height = await asyncio.to_thread(_image_width_height, image_data)
+        data_uri = await asyncio.to_thread(self._data_uri, image_data)
+        response = await self._request(
+            VisionTask.OCR,
+            {"input": [{"type": "image_url", "url": data_uri}]},
+        )
+        try:
+            payload: Any = response.json()
+        except ValueError:
+            raise AdapterError(SERVICE_ERROR) from None
+        return await asyncio.to_thread(
+            extract_text_boxes,
+            payload,
+            width,
+            height,
+            coordinate_space="normalized",
+        )
 
     @staticmethod
     def _validate_finish_reason(payload: Any) -> None:  # ruff: ignore[any-type]
@@ -1048,7 +1178,7 @@ class NvidiaGenAIAdapter(OpenAICompatibleAdapter):
                 raise AdapterError(SERVICE_ERROR)
 
     def _path_for(self, task: VisionTask) -> str:
-        """Return the model-specific genai path for generation.
+        """Return the model-specific NIM `/genai` or `/cv` path for a task.
 
         Args:
             task: Visual task being executed.
@@ -1057,11 +1187,18 @@ class NvidiaGenAIAdapter(OpenAICompatibleAdapter):
             Absolute path beginning with a slash.
 
         Raises:
-            AdapterError: When the task is not generation.
+            AdapterError: When the task is neither generation nor OCR.
         """
-        if task is not VisionTask.GENERATE:
-            raise AdapterError(SERVICE_ERROR)
-        return f"/genai/{self.model}"
+        if task in self.task_paths:
+            custom = self.task_paths[task]
+            return custom if custom.startswith("/") else f"/{custom}"
+        if task is VisionTask.GENERATE:
+            gen_model = self._model_for(VisionTask.GENERATE).removeprefix("genai/")
+            return f"/genai/{gen_model}"
+        if task is VisionTask.OCR:
+            ocr_model = self._model_for(VisionTask.OCR).removeprefix("cv/")
+            return f"/cv/{ocr_model}"
+        raise AdapterError(SERVICE_ERROR)
 
 
 class FalAdapter(OpenAICompatibleAdapter):

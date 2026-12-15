@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 import logging
 from typing import TYPE_CHECKING, Any, Literal, cast
+from urllib.parse import urlsplit
 import uuid
 
 import httpx
@@ -136,7 +137,7 @@ def _default_model(provider: str) -> str:
     return {
         "dashscope": settings.dashscope_generate_model,
         "fal": "fal-ai/birefnet",
-        "nvidia": "black-forest-labs/flux.1-dev",
+        "nvidia": "black-forest-labs/flux.2-klein-4b",
     }.get(provider, "")
 
 
@@ -326,11 +327,11 @@ def _profiles_from_config(
             ProviderConfig(
                 name="nvidia",
                 base_url="https://ai.api.nvidia.com/v1",
-                model="black-forest-labs/flux.1-dev",
+                model="black-forest-labs/flux.2-klein-4b",
                 api_key=user_keys["nvidia"],
                 priority=10,
                 protocol="nvidia-genai",
-                tasks=[VisionTask.GENERATE],
+                tasks=[VisionTask.GENERATE, VisionTask.OCR],
                 timeout_seconds=120,
             )
         )
@@ -407,8 +408,11 @@ def _probe_target(provider: str) -> tuple[str, dict[str, str]]:
     if provider == "nvidia":
         for config in settings.cloud_providers:
             if config.name == "nvidia":
-                return config.base_url.rstrip("/") + "/models", {}
-        return "https://ai.api.nvidia.com/v1/models", {}
+                base = config.base_url.rstrip("/")
+                if urlsplit(base).hostname == "ai.api.nvidia.com":
+                    return "https://integrate.api.nvidia.com/v1/models", {}
+                return base + "/models", {}
+        return "https://integrate.api.nvidia.com/v1/models", {}
     base_url = (settings.openai_base_url or "https://api.openai.com/v1").rstrip("/")
     return f"{base_url}/models", {}
 

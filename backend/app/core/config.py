@@ -453,6 +453,7 @@ class Settings(BaseSettings):
                     tasks=[
                         VisionTask.SEGMENT,
                         VisionTask.REMOVE_BACKGROUND,
+                        VisionTask.UPSCALE,
                     ],
                     timeout_seconds=120,
                 )

@@ -114,6 +114,74 @@ def test_extract_text_boxes_returns_empty_for_unknown_payload() -> None:
     assert extract_text_boxes("not json", 100, 100) == []
 
 
+def test_extract_text_boxes_parses_nvidia_nim_text_detections() -> None:
+    """NVIDIA NIM normalized polygon detections parse into pixel boxes."""
+    payload = {
+        "data": [
+            {
+                "index": 0,
+                "text_detections": [
+                    {
+                        "text_prediction": {
+                            "text": "HELLO WORLD",
+                            "confidence": 0.985,
+                        },
+                        "bounding_box": {
+                            "points": [
+                                {"x": 0.10, "y": 0.25},
+                                {"x": 1.02, "y": 0.25},
+                                {"x": 1.02, "y": 0.50},
+                                {"x": 0.10, "y": 0.50},
+                            ]
+                        },
+                    },
+                    {
+                        "text_prediction": {"text": "MALFORMED", "confidence": 0.99},
+                        "bounding_box": {"points": [{"x": 0.1}, {"y": 0.2}]},
+                    },
+                ],
+            }
+        ]
+    }
+
+    boxes = extract_text_boxes(payload, 500, 200)
+
+    assert boxes == [
+        {
+            "text": "HELLO WORLD",
+            "x": 50,
+            "y": 50,
+            "width": 450,
+            "height": 50,
+            "confidence": 0.985,
+        }
+    ]
+
+
+def test_extract_text_boxes_parses_fal_florence_quad_boxes() -> None:
+    """FAL Florence-2 quad_boxes carrying x/y/w/h/label parse cleanly."""
+    payload = {
+        "results": {
+            "quad_boxes": [
+                {"x": 12.0, "y": 24.0, "w": 180.0, "h": 42.0, "label": "STUDIO"},
+                {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0, "label": "."},
+            ]
+        }
+    }
+
+    boxes = extract_text_boxes(payload, 300, 150)
+
+    assert boxes == [
+        {
+            "text": "STUDIO",
+            "x": 12,
+            "y": 24,
+            "width": 180,
+            "height": 42,
+        }
+    ]
+
+
 def test_sort_and_scale_text_boxes() -> None:
     """Boxes sort in reading order and scale to a different canvas."""
     boxes = [

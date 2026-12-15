@@ -168,7 +168,11 @@ def test_sam_remote_url_auto_registers_remote_sam_provider() -> None:
     assert remote_sam.protocol == "openai"
     assert remote_sam.base_url == "http://172.16.170.135:18791"
     assert remote_sam.api_key == "sam-key"
-    assert remote_sam.tasks == [VisionTask.SEGMENT, VisionTask.REMOVE_BACKGROUND]
+    assert remote_sam.tasks == [
+        VisionTask.SEGMENT,
+        VisionTask.REMOVE_BACKGROUND,
+        VisionTask.UPSCALE,
+    ]
     assert remote_sam.timeout_seconds == 120
     assert remote_sam.priority == 15
 

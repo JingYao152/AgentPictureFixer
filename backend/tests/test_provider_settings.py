@@ -254,3 +254,13 @@ def test_providers_from_config_preserves_dashscope_edit_model_and_byok_relight(
     assert ds_byok.model == "qwen-image-3.0-pro-override"
     assert ds_byok.task_models[VisionTask.GENERATE] == "qwen-image-3.0-pro-override"
     assert VisionTask.RELIGHT in ds_byok.tasks
+
+    nv_byok_cfg = _config(
+        user_id,
+        profile="custom",
+        keys={"nvidia": "nvapi-user-key"},
+    )
+    nv_providers, _ = providers_from_config(nv_byok_cfg)
+    nv_byok = next(p for p in nv_providers if p.name == "nvidia")
+    assert nv_byok.model == "black-forest-labs/flux.2-klein-4b"
+    assert set(nv_byok.tasks) == {VisionTask.GENERATE, VisionTask.OCR}

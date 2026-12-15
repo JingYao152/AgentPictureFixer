@@ -114,14 +114,14 @@ def test_live_generation_square_sizes(size: int, live_budget: LiveBudget) -> Non
 def test_live_generation_unsupported_size_is_safe(
     live_budget: LiveBudget,
 ) -> None:
-    """NVIDIA rejects 512x512 with a safe, non-retryable error.
+    """NVIDIA rejects 256x256 (<512 min edge) with a safe, non-retryable error.
 
     While the upstream degrades and returns 422 for every size, this asserts
     the safe error mapping rather than size-specific validation.
     """
     live_budget.charge()
     with pytest.raises(AdapterError) as exc:
-        _generate(512, 512, 1, adapter=_nvidia_adapter())
+        _generate(256, 256, 1, adapter=_nvidia_adapter())
 
     assert exc.value.reason
     assert exc.value.retryable is False
@@ -166,14 +166,14 @@ def test_live_generation_non_square_heavy(live_budget: LiveBudget) -> None:
 
 
 def test_live_generation_schnell_heavy(live_budget: LiveBudget) -> None:
-    """The schnell model generates with its short step count."""
+    """The fast klein generation variant generates cleanly within worker bounds."""
     require_heavy()
     live_budget.charge()
     images = _generate(
         768,
         768,
         1,
-        adapter=_nvidia_adapter("black-forest-labs/flux.1-schnell"),
+        adapter=_nvidia_adapter("black-forest-labs/flux-3-image-klein"),
     )
 
     meta, _ = inspect_image_bytes(images[0])

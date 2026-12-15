@@ -398,7 +398,10 @@ async def test_fal_adapter_ocr_normalizes_boxes() -> None:
             "confidence": 0.9,
         }
     ]
-    assert post.call_args.args[0] == "https://fal.run/fal-ai/paddleocr-vl"
+    assert (
+        post.call_args.args[0]
+        == "https://fal.run/fal-ai/florence-2-large/ocr-with-region"
+    )
     assert post.call_args.kwargs["headers"]["Authorization"] == "Key fal-key"
     assert post.call_args.kwargs["json"]["image_url"].startswith(
         "data:image/png;base64,"
@@ -519,6 +522,100 @@ async def test_nvidia_adapter_uses_schnell_steps() -> None:
         await adapter.generate("a cat", 512, 512, 1)
 
     assert post.call_args.kwargs["json"]["steps"] == 4
+
+
+@pytest.mark.asyncio
+async def test_nvidia_adapter_klein_omits_forbidden_seed_and_steps() -> None:
+    """FLUX.2 / FLUX-3 klein endpoints omit seed and steps forbidden by upstream."""
+    raw_png = _png_bytes(64, 64)
+    payload = {
+        "artifacts": [
+            {
+                "base64": base64.b64encode(raw_png).decode(),
+                "finishReason": "SUCCESS",
+            }
+        ]
+    }
+    with patch(
+        "httpx.AsyncClient.post",
+        new_callable=AsyncMock,
+        return_value=_response(payload),
+    ) as post:
+        adapter = NvidiaGenAIAdapter(
+            "nvidia",
+            "https://ai.api.nvidia.com/v1",
+            "black-forest-labs/flux.2-klein-4b",
+            "nvapi-test",
+        )
+        images = await adapter.generate("a red apple", 128, 96, 1)
+
+    assert (
+        post.call_args.args[0]
+        == "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b"
+    )
+    assert post.call_args.kwargs["json"] == {
+        "prompt": "a red apple",
+        "width": 128,
+        "height": 96,
+    }
+    meta, _ = inspect_image_bytes(images[0])
+    assert (meta.width, meta.height) == (128, 96)
+
+
+@pytest.mark.asyncio
+async def test_nvidia_adapter_ocr_posts_cv_endpoint_and_reports_provenance() -> None:
+    """NvidiaGenAIAdapter routes OCR to /cv/{ocr_model} and normalizes polygons."""
+    payload = {
+        "data": [
+            {
+                "index": 0,
+                "text_detections": [
+                    {
+                        "text_prediction": {"text": "NIM OCR", "confidence": 0.97},
+                        "bounding_box": {
+                            "points": [
+                                {"x": 0.1, "y": 0.2},
+                                {"x": 0.8, "y": 0.2},
+                                {"x": 0.8, "y": 0.6},
+                                {"x": 0.1, "y": 0.6},
+                            ]
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+    with patch(
+        "httpx.AsyncClient.post",
+        new_callable=AsyncMock,
+        return_value=_response(payload),
+    ) as post:
+        adapter = NvidiaGenAIAdapter(
+            "nvidia",
+            "https://ai.api.nvidia.com/v1",
+            "black-forest-labs/flux.2-klein-4b",
+            "nvapi-test",
+            tasks=frozenset({VisionTask.GENERATE, VisionTask.OCR}),
+        )
+        result = await CloudAPIProvider(adapters=[adapter], mode="real").run_task(
+            VisionTask.OCR, image_data=_png_bytes(200, 100)
+        )
+
+    assert (
+        post.call_args.args[0]
+        == "https://ai.api.nvidia.com/v1/cv/nvidia/nemotron-ocr-v1"
+    )
+    assert result.source == "cloud:nvidia/nvidia/nemotron-ocr-v1"
+    assert result.output == [
+        {
+            "text": "NIM OCR",
+            "x": 20,
+            "y": 20,
+            "width": 140,
+            "height": 40,
+            "confidence": 0.97,
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -1075,7 +1172,9 @@ def test_default_task_models() -> None:
 
     assert adapter.task_models[VisionTask.REMOVE_BACKGROUND] == "fal-ai/birefnet"
     assert adapter.task_models[VisionTask.SEGMENT] == "fal-ai/sam-3/image"
-    assert adapter.task_models[VisionTask.OCR] == "fal-ai/paddleocr-vl"
+    assert (
+        adapter.task_models[VisionTask.OCR] == "fal-ai/florence-2-large/ocr-with-region"
+    )
     assert adapter.task_models[VisionTask.INPAINT] == "fal-ai/flux-pro/v1/fill"
     assert adapter.task_models[VisionTask.RELIGHT] == "fal-ai/iclight-v2"
     assert adapter.task_models[VisionTask.UPSCALE] == "fal-ai/esrgan"
@@ -1674,3 +1773,45 @@ async def test_custom_openai_segment_422_on_prompt_only_raises_prompt_unsupporte
             points=[],
             prompt="the person in the corner",
         )
+
+
+@pytest.mark.asyncio
+async def test_remote_sam_upscale_enforces_exact_dimensions_and_rgba() -> None:
+    """Auto-registered remote-sam serves upscale and preserves RGBA dimensions."""
+    rgba_source = bytes(
+        pyvips.Image.black(24, 16)
+        .new_from_image([40, 120, 220, 128])
+        .cast("uchar")
+        .write_to_buffer(".png")
+    )
+    remote_4x = bytes(
+        pyvips.Image.black(96, 64)
+        .new_from_image([40, 120, 220, 128])
+        .cast("uchar")
+        .write_to_buffer(".png")
+    )
+    b64_4x = base64.b64encode(remote_4x).decode("ascii")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://172.16.170.135:18791/images/upscale"
+        return httpx.Response(200, json={"image": b64_4x})
+
+    adapter = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://172.16.170.135:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset({VisionTask.UPSCALE}),
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    result = await CloudAPIProvider(adapters=[adapter], mode="real").run_task(
+        VisionTask.UPSCALE,
+        image_data=rgba_source,
+        scale=2.0,
+    )
+
+    assert result.source == "cloud:remote-sam/remote-sam"
+    assert isinstance(result.output, bytes)
+    meta, _ = inspect_image_bytes(result.output)
+    assert (meta.width, meta.height) == (48, 32)
+    assert bool(meta.has_alpha) is True

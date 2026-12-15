@@ -218,6 +218,8 @@ async def test_capability_report_exposes_remote_sam_and_composite_decompose(
     assert rows["relight"]["providers"] == ["dashscope"]
     assert rows["segment"]["providers"] == ["remote-sam"]
     assert rows["remove_background"]["providers"] == ["remote-sam"]
+    assert rows["upscale"]["providers"] == ["remote-sam"]
+    assert rows["upscale"]["resolves_to_mock"] is False
     assert rows["decompose_layers"]["providers"] == ["remote-sam", "dashscope"]
     assert rows["decompose_layers"]["resolves_to_mock"] is False
     assert "dashscope-secret-key" not in response.text
