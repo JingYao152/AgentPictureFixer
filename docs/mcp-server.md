@@ -28,13 +28,36 @@ configuration.
 
 ## 2. Streamable HTTP setup
 
-The API serves MCP at `http://localhost:8000/mcp`.
+The API serves Streamable HTTP MCP at `http://localhost:8000/mcp` (no trailing
+slash redirect). Clients must send `Authorization: Bearer <pat>` and
+`Accept: application/json, text/event-stream`.
 
 ### Claude Code
 
 ```bash
-claude mcp add --transport http ai-photo-studio http://localhost:8000/mcp \
-  --header "Authorization: Bearer ast_your_token_here"
+export APF_MCP_TOKEN="ast_your_token_here"
+claude mcp add --transport http ai-photo-studio http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer ${APF_MCP_TOKEN}"
+```
+
+### GemBridge MCP Hub
+
+Add `ai-photo-studio` to your GemBridge MCP Hub configuration (never commit a
+real token; reference an environment variable or local secret store):
+
+```json
+{
+  "mcpServers": {
+    "ai-photo-studio": {
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${APF_MCP_TOKEN}",
+        "Accept": "application/json, text/event-stream"
+      }
+    }
+  }
+}
 ```
 
 ### Cursor
@@ -45,7 +68,7 @@ Add to `.cursor/mcp.json`:
 {
   "mcpServers": {
     "ai-photo-studio": {
-      "url": "http://localhost:8000/mcp",
+      "url": "http://127.0.0.1:8000/mcp",
       "headers": {
         "Authorization": "Bearer ast_your_token_here"
       }
@@ -54,7 +77,8 @@ Add to `.cursor/mcp.json`:
 }
 ```
 
-Requests without a valid PAT receive HTTP 401.
+Requests without a valid PAT (or with a revoked PAT) receive HTTP `401`
+(`auth.required` or `auth.invalid_token`).
 
 ## 3. Local stdio setup
 
@@ -115,6 +139,18 @@ Five inspection and lifecycle helpers are also exposed:
 | `wait_for_run` | Poll an asynchronous `ToolRun` until it settles or times out. |
 | `export_session` | Render the active revision and return a downloadable asset reference. |
 
-Asynchronous tools such as `remove_background` and `generate_image` return a
-`tool_run_id` immediately; pass it to `wait_for_run` to obtain the terminal
-status, resulting `new_revision_id`, and result metadata.
+Asynchronous tools such as `remove_background`, `decompose_layers`, and
+`generate_image` return a `tool_run_id` immediately; pass it to `wait_for_run`
+to obtain the terminal status, resulting `new_revision_id`, and provider
+provenance metadata.
+
+## 5. Live Streamable HTTP E2E verification
+
+With the local stack (`:8000` API, ARQ worker, PostgreSQL, Redis, and real CV /
+OCR / cloud providers) running, execute the environment-gated live MCP workflow
+acceptance suite (disposable test user and export artifacts are purged on exit):
+
+```bash
+cd backend
+E2E=1 uv run pytest -m e2e tests/e2e/test_live_mcp_workflow.py -v -s
+```

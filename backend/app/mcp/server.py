@@ -685,13 +685,18 @@ def _format_terminal_run_payload(run: ToolRun) -> dict[str, Any]:
     Returns:
         Structured MCP response dictionary.
     """
+    new_revision_id: str | None = (
+        str(run.output_revision_id) if run.output_revision_id else None
+    )
+    if new_revision_id is None and isinstance(run.result_data, dict):
+        raw_rev = run.result_data.get("new_revision_id")
+        if isinstance(raw_rev, str) and raw_rev.strip():
+            new_revision_id = raw_rev.strip()
     return {
         "tool_run_id": str(run.id),
         "status": run.status,
         "progress": run.progress,
-        "new_revision_id": (
-            str(run.output_revision_id) if run.output_revision_id else None
-        ),
+        "new_revision_id": new_revision_id,
         "result": run.result_data,
         "error_code": run.error_code,
         "error_message": run.error_message,
@@ -1457,8 +1462,48 @@ async def _maybe_touch_pat_last_used(token_hash: str) -> None:
         logger.debug("Throttled PAT last_used_at update failed", exc_info=True)
 
 
+def _parse_cached_pat_user_id(raw_cached: str | bytes) -> uuid.UUID | None:
+    """Parse a cached user UUID from raw UUID text or `token_svc` JSON.
+
+    Args:
+        raw_cached: Raw string or bytes stored under `auth:pat:{token_hash}`.
+
+    Returns:
+        Parsed user UUID, or None when the cached value is malformed.
+    """
+    raw_text = (
+        raw_cached.decode("utf-8", errors="ignore")
+        if isinstance(raw_cached, bytes)
+        else str(raw_cached)
+    ).strip()
+    if not raw_text:
+        return None
+    if raw_text.startswith("{"):
+        try:
+            payload = json.loads(raw_text)
+        except ValueError:
+            return None
+        if isinstance(payload, dict):
+            user_val = payload.get("user_id")
+            if isinstance(user_val, str) and user_val.strip():
+                try:
+                    return uuid.UUID(user_val.strip())
+                except ValueError:
+                    return None
+        return None
+    try:
+        return uuid.UUID(raw_text)
+    except ValueError:
+        return None
+
+
 async def _authenticate_pat_cached(raw_token: str) -> uuid.UUID | None:
-    """Resolve a PAT to its owning user UUID with 60s local + Redis caching.
+    """Resolve a PAT to its owning user UUID with 60s Redis + fallback local caching.
+
+    Cache Redis (`auth:pat:{token_hash}`) is checked before `_PAT_LOCAL_CACHE`
+    so revocations performed via `DELETE /api/auth/tokens/{token_id}` take
+    effect immediately across workers without waiting for the local TTL. The
+    bounded in-process cache is consulted only when Cache Redis is unreachable.
 
     Args:
         raw_token: Plaintext bearer token presented by the MCP client.
@@ -1467,28 +1512,28 @@ async def _authenticate_pat_cached(raw_token: str) -> uuid.UUID | None:
         Authenticated user UUID, or None when invalid/revoked.
     """
     token_hash = hash_token(raw_token)
-    cached_user_id = _local_pat_get(token_hash)
-    if cached_user_id is not None:
-        await _maybe_touch_pat_last_used(token_hash)
-        return cached_user_id
-
     redis_key = f"auth:pat:{token_hash}"
+    redis_available = False
     try:
         redis = _get_cache_redis_client()
         raw_cached = await cast("Awaitable[str | bytes | None]", redis.get(redis_key))
+        redis_available = True
         if raw_cached is not None:
-            raw_text = (
-                raw_cached.decode("utf-8")
-                if isinstance(raw_cached, bytes)
-                else str(raw_cached)
-            ).strip()
-            if raw_text:
-                parsed_id = uuid.UUID(raw_text)
+            parsed_id = _parse_cached_pat_user_id(raw_cached)
+            if parsed_id is not None:
                 _local_pat_set(token_hash, parsed_id)
                 await _maybe_touch_pat_last_used(token_hash)
                 return parsed_id
+        _PAT_LOCAL_CACHE.pop(token_hash, None)
     except Exception:
-        logger.debug("Redis PAT cache lookup failed; falling back to DB", exc_info=True)
+        logger.debug(
+            "Redis PAT cache lookup failed; checking local fallback", exc_info=True
+        )
+
+    if not redis_available:
+        cached_user_id = _local_pat_get(token_hash)
+        if cached_user_id is not None:
+            return cached_user_id
 
     async with async_session_factory() as db:
         user = await authenticate_token(db, raw_token)
