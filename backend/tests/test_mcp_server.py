@@ -936,3 +936,108 @@ async def test_mcp_security_dns_rebinding_protection_and_standalone_app(
 
         unauth = await client.post("/mcp/", json={"jsonrpc": "2.0"})
         assert unauth.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.asyncio
+async def test_pat_revocation_via_redis_eviction_immediately_rejects_mcp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Evicting auth:pat:<hash> in Redis immediately rejects revoked MCP PATs."""
+    from app.services.token_svc import hash_token
+
+    mcp_server.clear_pat_cache()
+    user_id = uuid.uuid4()
+    raw_token = "ast_revoke_immediate_test_456"
+    token_hash = hash_token(raw_token)
+    user = User(
+        id=user_id,
+        email="pat-revoke@example.com",
+        created_at=datetime.now(UTC),
+        is_active=True,
+    )
+    revoked = False
+    store: dict[str, str] = {}
+
+    class _FakeCacheRedis:
+        async def get(self, key: str) -> bytes | None:
+            await asyncio.sleep(0)
+            val = store.get(key)
+            return val.encode("utf-8") if val is not None else None
+
+        async def set(
+            self, key: str, value: str, *, nx: bool = False, ex: int = 0
+        ) -> bool:
+            _ = ex
+            await asyncio.sleep(0)
+            if nx and key in store:
+                return False
+            store[key] = value
+            return True
+
+        async def delete(self, key: str) -> int:
+            await asyncio.sleep(0)
+            return 1 if store.pop(key, None) is not None else 0
+
+    async def _fake_authenticate(_db: object, token: str) -> User | None:
+        await asyncio.sleep(0)
+        if revoked or token != raw_token:
+            return None
+        return user
+
+    @asynccontextmanager
+    async def _fake_session_factory() -> AsyncGenerator[AsyncMock]:
+        await asyncio.sleep(0)
+        yield AsyncMock()
+
+    monkeypatch.setattr(
+        mcp_server, "_get_cache_redis_client", lambda: _FakeCacheRedis()
+    )
+    monkeypatch.setattr(mcp_server, "authenticate_token", _fake_authenticate)
+    monkeypatch.setattr(mcp_server, "async_session_factory", _fake_session_factory)
+
+    async def _ok_downstream(_scope: object, _receive: object, send: object) -> None:
+        send_fn = cast("Any", send)
+        await send_fn({"type": "http.response.start", "status": 200, "headers": []})
+        await send_fn({"type": "http.response.body", "body": b"ok"})
+
+    authed_app = mcp_server.PatAuthASGI(_ok_downstream)
+    transport = httpx.ASGITransport(app=authed_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://localhost"
+        ) as client:
+            r1 = await client.post(
+                "/mcp", headers={"Authorization": f"Bearer {raw_token}"}
+            )
+            assert r1.status_code == status.HTTP_200_OK
+
+            # Simulate DELETE /api/auth/tokens/{id}: mark revoked in DB and
+            # delete only the Redis key (without local cache eviction).
+            revoked = True
+            store.pop(f"auth:pat:{token_hash}", None)
+
+            r2 = await client.post(
+                "/mcp", headers={"Authorization": f"Bearer {raw_token}"}
+            )
+            assert r2.status_code == status.HTTP_401_UNAUTHORIZED
+            assert r2.json()["error_code"] == "auth.invalid_token"
+    finally:
+        mcp_server.clear_pat_cache()
+
+
+def test_format_terminal_run_payload_falls_back_to_result_data_revision() -> None:
+    """wait_for_run falls back to result_data['new_revision_id'] when unset."""
+    rev_id = str(uuid.uuid4())
+    run = ToolRun(
+        id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        tool_name="decompose_layers",
+        status="succeeded",
+        progress=100,
+        output_revision_id=None,
+        result_data={"new_revision_id": rev_id, "text_count": 1},
+    )
+    payload = mcp_server._format_terminal_run_payload(run)
+    assert payload["new_revision_id"] == rev_id
+    assert payload["status"] == "succeeded"
+    assert payload["timed_out"] is False
