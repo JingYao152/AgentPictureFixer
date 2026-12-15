@@ -8,7 +8,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_function
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -66,12 +66,23 @@ in the observed image:
    - Fill missing parameters from the canvas summary and common sense.
    - When the goal names a layer, use a layer id or name from the canvas
      summary; otherwise the active layer applies.
+   - When a multi-step request splits or creates layers before editing the
+     resulting subject or new layer, emit all requested steps in order in the
+     same plan and pass `layer_id="active_layer"` on the follow-up step(s).
+   - Never pass a layer id into an asset UUID parameter (`source_asset_id`,
+     `mask_asset_id`); omit optional `*_asset_id` fields unless an explicit
+     UUID appears in `Current canvas`.
+   - For undo, rollback, or revision-revert requests, always call
+     `revert_revision` instead of manually reversing prior edits (omit
+     `target_revision_number` to undo the last edit, or pass the requested
+     revision number).
    - When the goal names the object to remove, set `erase_selection.prompt` to
      that description (include where it is and what it looks like). Always fill
      `replace_selection.prompt` with the requested replacement content.
    - For incremental color edits (e.g. "warmer", "brighter", "more contrast"),
-     add the requested delta onto the layer's current non-zero adjustment
-     values shown in `Current canvas` and clamp each value to [-1.0, 1.0].
+     always call `adjust_color` with the new cumulative value = the layer's
+     current non-zero adjustment value in `Current canvas` + requested delta,
+     clamped to [-1.0, 1.0].
 
 2. Photo-editing questions, diagnosis, advice, or clarification (e.g. asking
    what adjustments would improve the photo, asking about layer state, or when
@@ -659,11 +670,17 @@ async def plan_with_llm(
             if not isinstance(name, str) or not name:
                 continue
             args = call.get("args")
+            params = args if isinstance(args, dict) else {}
             step = {
                 "tool": name,
-                "params": args if isinstance(args, dict) else {},
+                "params": params,
             }
-            signature = json.dumps(step, sort_keys=True, ensure_ascii=False)
+            normalized_params = {k: v for k, v in params.items() if v is not None}
+            signature = json.dumps(
+                {"tool": name, "params": normalized_params},
+                sort_keys=True,
+                ensure_ascii=False,
+            )
             if signature in seen:
                 continue
             seen.add(signature)
@@ -684,7 +701,14 @@ async def plan_with_llm(
                         )
                     return PlannerOutcome(mode="reply", reply_text=text)
             break
-        messages.extend([message, HumanMessage(content=_FOLLOW_UP)])
+        tool_acks = [
+            ToolMessage(content="Planned.", tool_call_id=call_id)
+            for call in message.tool_calls
+            if isinstance(call, dict)
+            and isinstance(call_id := call.get("id"), str)
+            and call_id
+        ]
+        messages.extend([message, *tool_acks, HumanMessage(content=_FOLLOW_UP)])
 
     if steps:
         return PlannerOutcome(mode="plan", steps=steps)

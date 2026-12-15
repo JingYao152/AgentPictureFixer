@@ -1,6 +1,6 @@
 {
   "model": "qwen-token-plan/qwen3.8-flash",
-  "recorded_at": "2026-12-14T07:19:07.636787+00:00",
+  "recorded_at": "2026-12-15T08:18:45.741832+00:00",
   "categories": [
     "ambiguous_target",
     "clarification",
@@ -15,7 +15,7 @@
     "single-flip": "passed",
     "single-crop": "passed",
     "multi-remove-and-warm": "passed",
-    "multi-decompose-and-scale": "failed",
+    "multi-decompose-and-scale": "passed",
     "ambiguous-brighten": "passed",
     "ambiguous-text-size": "passed",
     "unsupported-poem": "passed",
@@ -27,7 +27,7 @@
     "multi-turn-warmer": "passed",
     "reply-photo-advice": "passed",
     "unsupported-resignation-letter": "passed",
-    "single-revert-revision": "failed",
+    "single-revert-revision": "passed",
     "multi-select-and-erase": "passed",
     "reply-ambiguous-aesthetic": "passed",
     "explicit-background-optimize": "passed",
