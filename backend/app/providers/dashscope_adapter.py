@@ -92,6 +92,37 @@ def _pillow() -> tuple[Any, Any]:
     return Image, ImageFilter
 
 
+def _resize_to_target_sync(image_data: bytes, width: int, height: int) -> bytes:
+    """Align image bytes to target dimensions when upstream size differs.
+
+    Args:
+        image_data: Encoded image bytes returned by DashScope.
+        width: Target pixel width.
+        height: Target pixel height.
+
+    Returns:
+        Original bytes when dimensions already match, otherwise resized PNG bytes.
+    """
+    if width <= 0 or height <= 0:
+        return image_data
+    image_module, _ = _pillow()
+    target_size = (width, height)
+    with image_module.open(io.BytesIO(image_data)) as result:
+        if result.size == target_size:
+            return image_data
+        resampling = getattr(image_module, "Resampling", image_module)
+        lanczos = getattr(resampling, "LANCZOS", None)
+        resized = (
+            result.resize(target_size, resample=lanczos)
+            if lanczos is not None
+            else result.resize(target_size)
+        )
+        try:
+            return _png(resized)
+        finally:
+            resized.close()
+
+
 def _composite_inpaint_sync(
     image_data: bytes, edited: bytes, mask_data: bytes
 ) -> bytes:
@@ -106,17 +137,45 @@ def _composite_inpaint_sync(
         Composited PNG bytes at the original resolution.
     """
     image_module, filter_module = _pillow()
-    original = image_module.open(io.BytesIO(image_data)).convert("RGBA")
-    replacement = image_module.open(io.BytesIO(edited)).convert("RGBA")
-    if replacement.size != original.size:
-        replacement = replacement.resize(original.size)
-    mask = image_module.open(
-        io.BytesIO(alpha_mask_png(mask_data, original.width, original.height))
-    ).convert("L")
-    if mask.size != original.size:
-        mask = mask.resize(original.size)
-    mask = mask.filter(filter_module.GaussianBlur(2))
-    return _png(image_module.composite(replacement, original, mask))
+    with (
+        image_module.open(io.BytesIO(image_data)) as raw_original,
+        image_module.open(io.BytesIO(edited)) as raw_replacement,
+    ):
+        original = raw_original.convert("RGBA")
+        replacement = raw_replacement.convert("RGBA")
+    mask: Any = None
+    composited: Any = None
+    try:
+        if replacement.size != original.size:
+            resampling = getattr(image_module, "Resampling", image_module)
+            lanczos = getattr(resampling, "LANCZOS", None)
+            resized_rep = (
+                replacement.resize(original.size, resample=lanczos)
+                if lanczos is not None
+                else replacement.resize(original.size)
+            )
+            replacement.close()
+            replacement = resized_rep
+        with image_module.open(
+            io.BytesIO(alpha_mask_png(mask_data, original.width, original.height))
+        ) as raw_mask:
+            mask = raw_mask.convert("L")
+        if mask.size != original.size:
+            resized_mask = mask.resize(original.size)
+            mask.close()
+            mask = resized_mask
+        blurred_mask = mask.filter(filter_module.GaussianBlur(2))
+        mask.close()
+        mask = blurred_mask
+        composited = image_module.composite(replacement, original, mask)
+        return _png(composited)
+    finally:
+        original.close()
+        replacement.close()
+        if mask is not None:
+            mask.close()
+        if composited is not None:
+            composited.close()
 
 
 def _align_size_sync(image_data: bytes, edited: bytes) -> bytes:
@@ -130,20 +189,95 @@ def _align_size_sync(image_data: bytes, edited: bytes) -> bytes:
         Edited image bytes at the original resolution.
     """
     image_module, _ = _pillow()
-    with (
-        image_module.open(io.BytesIO(image_data)) as original,
-        image_module.open(io.BytesIO(edited)) as result,
+    with image_module.open(io.BytesIO(image_data)) as original:
+        target_width, target_height = original.size
+    return _resize_to_target_sync(edited, target_width, target_height)
+
+
+def _classify_dashscope_code(code_val: object) -> tuple[str, bool] | None:
+    """Map a DashScope string error code to an adapter reason and retryability.
+
+    Args:
+        code_val: Raw `code` field from a DashScope JSON body or `output` block.
+
+    Returns:
+        `(reason, retryable)` for non-empty error codes, or `None` when empty/null.
+    """
+    code = str(code_val).strip() if code_val is not None else ""
+    if not code:
+        return None
+    lowered = code.lower()
+    if lowered.startswith("throttling") or any(
+        token in lowered
+        for token in ("ratequota", "ratelimit", "limitrequests", "toomanyrequests")
     ):
-        if result.size == original.size:
-            return edited
-        resampling = getattr(image_module, "Resampling", image_module)
-        lanczos = getattr(resampling, "LANCZOS", None)
-        resized = (
-            result.resize(original.size, resample=lanczos)
-            if lanczos is not None
-            else result.resize(original.size)
+        return RATE_LIMITED, True
+    if lowered.startswith(("invalidapikey", "unauthorized", "accessdenied")):
+        return CREDENTIALS_MISSING, False
+    return SERVICE_ERROR, False
+
+
+def _raise_for_dashscope_code(
+    code_val: object, *, response: httpx.Response | None = None
+) -> None:
+    """Raise a categorized `AdapterError` when `code_val` is non-empty.
+
+    Args:
+        code_val: Raw `code` field from DashScope JSON.
+        response: Optional HTTP response used to parse `Retry-After`.
+
+    Raises:
+        AdapterError: When `code_val` carries a non-empty error code.
+    """
+    classified = _classify_dashscope_code(code_val)
+    if classified is None:
+        return
+    reason, retryable = classified
+    retry_after = (
+        retry_after_seconds(response)
+        if reason == RATE_LIMITED and response is not None
+        else None
+    )
+    raise AdapterError(reason, retryable=retryable, retry_after=retry_after)
+
+
+def _raise_for_error_response(response: httpx.Response) -> None:
+    """Map any non-2xx DashScope HTTP response to a categorized `AdapterError`.
+
+    Args:
+        response: Non-2xx HTTP response.
+
+    Raises:
+        AdapterError: Mapped `RATE_LIMITED`, `CREDENTIALS_MISSING`, or
+            `REQUEST_FAILED` (marked `retryable=True` on 5xx).
+    """
+    if response.status_code == 429:
+        raise AdapterError(
+            RATE_LIMITED,
+            retryable=True,
+            retry_after=retry_after_seconds(response),
         )
-        return _png(resized)
+    if response.status_code in (401, 403):
+        raise AdapterError(CREDENTIALS_MISSING)
+    if response.status_code >= 500:
+        raise AdapterError(REQUEST_FAILED, retryable=True)
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        output = body.get("output")
+        for candidate in (
+            body.get("code"),
+            output.get("code") if isinstance(output, dict) else None,
+        ):
+            classified = _classify_dashscope_code(candidate)
+            if classified is not None and classified[0] in {
+                RATE_LIMITED,
+                CREDENTIALS_MISSING,
+            }:
+                _raise_for_dashscope_code(candidate, response=response)
+    raise AdapterError(REQUEST_FAILED)
 
 
 class DashScopeAdapter:
@@ -346,27 +480,19 @@ class DashScopeAdapter:
             raise AdapterError(TIMEOUT, retryable=True) from exc
         except httpx.HTTPError as exc:
             raise AdapterError(REQUEST_FAILED, retryable=True) from exc
-        if response.status_code == 429:
-            raise AdapterError(
-                RATE_LIMITED,
-                retryable=True,
-                retry_after=retry_after_seconds(response),
-            )
-        if response.status_code in (401, 403):
-            raise AdapterError(CREDENTIALS_MISSING)
-        if response.status_code >= 500:
-            raise AdapterError(REQUEST_FAILED, retryable=True)
         if response.status_code != 200:
-            raise AdapterError(REQUEST_FAILED)
+            _raise_for_error_response(response)
         try:
             body = response.json()
         except ValueError as exc:
             raise AdapterError(SERVICE_ERROR) from exc
-        if not isinstance(body, dict) or "code" in body:
+        if not isinstance(body, dict):
             raise AdapterError(SERVICE_ERROR)
+        _raise_for_dashscope_code(body.get("code"), response=response)
         output = body.get("output")
         if not isinstance(output, dict):
             raise AdapterError(SERVICE_ERROR)
+        _raise_for_dashscope_code(output.get("code"), response=response)
         choices = output.get("choices")
         if not isinstance(choices, list):
             raise AdapterError(SERVICE_ERROR)
@@ -415,24 +541,20 @@ class DashScopeAdapter:
             raise AdapterError(TIMEOUT, retryable=True) from exc
         except httpx.HTTPError as exc:
             raise AdapterError(REQUEST_FAILED, retryable=True) from exc
-        if response.status_code == 429:
-            raise AdapterError(
-                RATE_LIMITED,
-                retryable=True,
-                retry_after=retry_after_seconds(response),
-            )
-        if response.status_code in (401, 403):
-            raise AdapterError(CREDENTIALS_MISSING)
-        if response.status_code >= 500:
-            raise AdapterError(REQUEST_FAILED, retryable=True)
         if response.status_code not in (200, 201, 202):
-            raise AdapterError(REQUEST_FAILED)
+            _raise_for_error_response(response)
         try:
             body = response.json()
         except ValueError as exc:
             raise AdapterError(SERVICE_ERROR) from exc
-        output = body.get("output") if isinstance(body, dict) else None
-        task_id = str(output.get("task_id") or "") if isinstance(output, dict) else ""
+        if not isinstance(body, dict):
+            raise AdapterError(SERVICE_ERROR)
+        _raise_for_dashscope_code(body.get("code"), response=response)
+        output = body.get("output")
+        if not isinstance(output, dict):
+            raise AdapterError(SERVICE_ERROR)
+        _raise_for_dashscope_code(output.get("code"), response=response)
+        task_id = str(output.get("task_id") or "")
         if not task_id:
             raise AdapterError(SERVICE_ERROR)
         status_url = f"{self._base_url}/api/v1/tasks/{task_id}"
@@ -472,23 +594,19 @@ class DashScopeAdapter:
             raise AdapterError(TIMEOUT, retryable=True) from exc
         except httpx.HTTPError as exc:
             raise AdapterError(REQUEST_FAILED, retryable=True) from exc
-        if response.status_code == 429:
-            raise AdapterError(
-                RATE_LIMITED,
-                retryable=True,
-                retry_after=retry_after_seconds(response),
-            )
-        if response.status_code >= 500:
-            raise AdapterError(REQUEST_FAILED, retryable=True)
         if response.status_code != 200:
-            raise AdapterError(REQUEST_FAILED)
+            _raise_for_error_response(response)
         try:
             body = response.json()
         except ValueError as exc:
             raise AdapterError(SERVICE_ERROR) from exc
-        output = body.get("output") if isinstance(body, dict) else None
+        if not isinstance(body, dict):
+            raise AdapterError(SERVICE_ERROR)
+        _raise_for_dashscope_code(body.get("code"), response=response)
+        output = body.get("output")
         if not isinstance(output, dict):
             raise AdapterError(SERVICE_ERROR)
+        _raise_for_dashscope_code(output.get("code"), response=response)
         task_status = str(output.get("task_status") or "").upper()
         if task_status in {"FAILED", "CANCELED", "CANCELLED", "UNKNOWN"}:
             raise AdapterError(SERVICE_ERROR)
@@ -536,8 +654,18 @@ class DashScopeAdapter:
         """
         try:
             response = await self._get_client().get(url, timeout=60.0)
+        except httpx.TimeoutException as exc:
+            raise AdapterError(TIMEOUT, retryable=True) from exc
         except httpx.HTTPError as exc:
             raise AdapterError(REQUEST_FAILED, retryable=True) from exc
+        if response.status_code == 429:
+            raise AdapterError(
+                RATE_LIMITED,
+                retryable=True,
+                retry_after=retry_after_seconds(response),
+            )
+        if response.status_code >= 500:
+            raise AdapterError(REQUEST_FAILED, retryable=True)
         if response.status_code != 200 or not response.content:
             raise AdapterError(REQUEST_FAILED)
         return response.content
@@ -605,13 +733,26 @@ class DashScopeAdapter:
         )
         content = [{"image": uri} for uri in encoded_refs]
         content.append({"text": prompt})
-        return await self._request(
+        images = await self._request(
             content,
             self.task_models.get(VisionTask.GENERATE, self.model),
             task=VisionTask.GENERATE,
             width=width,
             height=height,
             count=count,
+        )
+        needs_alignment = bool(reference_images) or (
+            width > 0 and height > 0 and _fit_size(width, height) != (width, height)
+        )
+        if not needs_alignment:
+            return images
+        return list(
+            await asyncio.gather(
+                *(
+                    asyncio.to_thread(_resize_to_target_sync, image, width, height)
+                    for image in images
+                )
+            )
         )
 
     async def remove_background(self, image_data: bytes) -> bytes:

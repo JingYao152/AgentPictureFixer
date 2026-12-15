@@ -38,6 +38,7 @@ async def _reset_factory() -> AsyncIterator[None]:
     """
     clear_llm_client_cache(reset_breakers=True)
     set_circuit_breaker_clock(time.monotonic)
+    await close_llm_http_client()
     yield
     clear_llm_client_cache(reset_breakers=True)
     set_circuit_breaker_clock(time.monotonic)

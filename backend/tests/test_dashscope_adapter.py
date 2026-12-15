@@ -16,6 +16,7 @@ from app.providers.adapters import (
     RATE_LIMITED,
     REQUEST_FAILED,
     SERVICE_ERROR,
+    TIMEOUT,
     AdapterError,
     build_adapters,
 )
@@ -477,3 +478,219 @@ async def test_relight_preserves_bytes_when_output_dimensions_match() -> None:
     result = await adapter.relight(_solid(64, 64, (10, 10, 10)), "soft studio light")
 
     assert result == upstream
+
+
+@pytest.mark.asyncio
+async def test_generate_aligns_clamped_and_mismatched_multi_reference_dimensions() -> (
+    None
+):
+    """Generate resizes clamped/bucketed dimensions while keeping exact matches."""
+    captured_sizes: list[str] = []
+    bucket_png = _solid(1024, 1024, (40, 140, 220))
+    exact_png = _solid(768, 1024, (90, 200, 120))
+    next_payload = bucket_png
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == _EDIT_PATH:
+            body = json.loads(request.read())
+            captured_sizes.append(body["parameters"]["size"])
+            return httpx.Response(
+                200,
+                json={
+                    "output": {
+                        "choices": [{"message": {"content": [{"image": _RESULT_URL}]}}]
+                    }
+                },
+            )
+        if request.method == "GET" and str(request.url) == _RESULT_URL:
+            return httpx.Response(200, content=next_payload)
+        return httpx.Response(404)
+
+    adapter = _adapter(_client(handler))
+    clamped = await adapter.generate(
+        "mini product badge",
+        384,
+        256,
+        1,
+        reference_images=[_solid(32, 32, (255, 0, 0))],
+    )
+    assert captured_sizes[0] == "768*512"
+    with Image.open(io.BytesIO(clamped[0])) as out_img:
+        assert out_img.size == (384, 256)
+
+    next_payload = exact_png
+    matched = await adapter.generate(
+        "vertical poster",
+        768,
+        1024,
+        1,
+        reference_images=[_solid(32, 32, (0, 255, 0))],
+    )
+    assert captured_sizes[1] == "768*1024"
+    assert matched[0] == exact_png
+
+
+@pytest.mark.asyncio
+async def test_empty_and_null_response_codes_succeed() -> None:
+    """Empty or null DashScope `code` fields on HTTP 200 must succeed cleanly."""
+    upstream = _solid(512, 512, (120, 80, 200))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == _EDIT_PATH:
+            return httpx.Response(
+                200,
+                json={
+                    "code": "",
+                    "message": "",
+                    "output": {
+                        "code": None,
+                        "choices": [{"message": {"content": [{"image": _RESULT_URL}]}}],
+                    },
+                },
+            )
+        if request.method == "GET" and str(request.url) == _RESULT_URL:
+            return httpx.Response(200, content=upstream)
+        return httpx.Response(404)
+
+    results = await _adapter(_client(handler)).generate("purple orb", 512, 512, 1)
+    assert results == [upstream]
+
+
+@pytest.mark.asyncio
+async def test_throttling_and_auth_codes_map_across_sync_and_async_flows() -> None:
+    """DashScope Throttling* and auth codes map consistently in sync and async modes."""
+
+    def sync_throttled_400(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(
+            400,
+            headers={"Retry-After": "7"},
+            json={
+                "code": "Throttling.RateQuota",
+                "message": "Requests rate limit exceeded",
+            },
+        )
+
+    with pytest.raises(AdapterError) as sync_rate:
+        await _adapter(_client(sync_throttled_400)).generate("x", 512, 512, 1)
+    assert sync_rate.value.reason == RATE_LIMITED
+    assert sync_rate.value.retryable is True
+    assert sync_rate.value.retry_after == pytest.approx(7.0)
+
+    def sync_invalid_key_200(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(
+            200,
+            json={"code": "InvalidApiKey", "message": "Invalid API-key provided"},
+        )
+
+    with pytest.raises(AdapterError) as sync_auth:
+        await _adapter(_client(sync_invalid_key_200)).generate("x", 512, 512, 1)
+    assert sync_auth.value.reason == CREDENTIALS_MISSING
+    assert sync_auth.value.retryable is False
+
+    def sync_invalid_param_200(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(
+            200,
+            json={"code": "InvalidParameter", "message": "size invalid"},
+        )
+
+    with pytest.raises(AdapterError) as sync_param:
+        await _adapter(_client(sync_invalid_param_200)).generate("x", 512, 512, 1)
+    assert sync_param.value.reason == SERVICE_ERROR
+    assert sync_param.value.retryable is False
+
+    def submit_throttled(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(
+            200,
+            json={"code": "Throttling.AllocationQuota", "output": {}},
+        )
+
+    with pytest.raises(AdapterError) as submit_exc:
+        await _adapter(_client(submit_throttled)).submit_async({"model": "x"})
+    assert submit_exc.value.reason == RATE_LIMITED
+    assert submit_exc.value.retryable is True
+
+    def poll_throttled(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(
+            200,
+            headers={"Retry-After": "4"},
+            json={
+                "code": "",
+                "output": {
+                    "task_id": "t-1",
+                    "task_status": "FAILED",
+                    "code": "Throttling.RateQuota",
+                },
+            },
+        )
+
+    handle = {"status_url": "https://dashscope.aliyuncs.com/api/v1/tasks/t-1"}
+    with pytest.raises(AdapterError) as poll_exc:
+        await _adapter(_client(poll_throttled)).poll_async(handle)
+    assert poll_exc.value.reason == RATE_LIMITED
+    assert poll_exc.value.retryable is True
+    assert poll_exc.value.retry_after == pytest.approx(4.0)
+
+    def poll_unauth(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(401)
+
+    with pytest.raises(AdapterError) as poll_auth:
+        await _adapter(_client(poll_unauth)).poll_async(handle)
+    assert poll_auth.value.reason == CREDENTIALS_MISSING
+
+
+@pytest.mark.asyncio
+async def test_download_transient_errors_are_retryable_while_404_is_not() -> None:
+    """Result URL downloads mark 5xx, 429, and timeouts retryable, but not 404."""
+    mode = "503"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == _EDIT_PATH:
+            return httpx.Response(
+                200,
+                json={
+                    "output": {
+                        "choices": [{"message": {"content": [{"image": _RESULT_URL}]}}]
+                    }
+                },
+            )
+        if request.method == "GET" and str(request.url) == _RESULT_URL:
+            if mode == "timeout":
+                raise httpx.ReadTimeout("oss read timed out", request=request)
+            if mode == "429":
+                return httpx.Response(429, headers={"Retry-After": "3"})
+            if mode == "503":
+                return httpx.Response(503)
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    adapter = _adapter(_client(handler))
+
+    with pytest.raises(AdapterError) as exc_503:
+        await adapter.generate("x", 512, 512, 1)
+    assert exc_503.value.reason == REQUEST_FAILED
+    assert exc_503.value.retryable is True
+
+    mode = "429"
+    with pytest.raises(AdapterError) as exc_429:
+        await adapter.generate("x", 512, 512, 1)
+    assert exc_429.value.reason == RATE_LIMITED
+    assert exc_429.value.retryable is True
+    assert exc_429.value.retry_after == pytest.approx(3.0)
+
+    mode = "timeout"
+    with pytest.raises(AdapterError) as exc_timeout:
+        await adapter.generate("x", 512, 512, 1)
+    assert exc_timeout.value.reason == TIMEOUT
+    assert exc_timeout.value.retryable is True
+
+    mode = "404"
+    with pytest.raises(AdapterError) as exc_404:
+        await adapter.generate("x", 512, 512, 1)
+    assert exc_404.value.reason == REQUEST_FAILED
+    assert exc_404.value.retryable is False
