@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 import uuid
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 import pytest
 
 from app.agent import planner as planner_module
@@ -568,3 +568,77 @@ async def test_describe_canvas_with_vlm_caches_objective_summary_in_redis(
     assert desc2 == desc1
     assert vlm_calls == 1
     assert any(k.startswith("obs:vlm_desc:") and ttls[k] == 600 for k in ttls)
+
+
+def test_planner_system_prompt_documents_derived_layers_uuids_and_revert() -> None:
+    """Section 1 covers active_layer, UUID hygiene, and revert_revision."""
+    rendered = planner_module.PLANNER_SYSTEM_PROMPT.format(
+        canvas_context="canvas 1080x1080; 1 layers"
+    )
+    assert '"active_layer"' in rendered
+    assert "source_asset_id" in rendered
+    assert "revert_revision" in rendered
+
+
+@pytest.mark.asyncio
+async def test_plan_with_llm_acknowledges_tool_call_ids_and_deduplicates_nulls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Follow-up turns attach ToolMessage acks and ignore None-only param diffs."""
+    seen_messages: list[list[Any]] = []
+
+    @dataclass
+    class FakeMessage:
+        tool_calls: list[dict[str, Any]]
+        content: str = ""
+
+    script = [
+        [
+            {
+                "id": "call_1",
+                "name": "decompose_layers",
+                "args": {"source_asset_id": None, "include_text": False},
+            }
+        ],
+        [
+            {
+                "id": "call_2",
+                "name": "decompose_layers",
+                "args": {"include_text": False},
+            },
+            {
+                "id": "call_3",
+                "name": "scale_layer",
+                "args": {"layer_id": "active_layer", "scale_x": 2.0, "scale_y": 2.0},
+            },
+        ],
+        [],
+    ]
+
+    class CapturingPlanner:
+        def __init__(self) -> None:
+            self.turn = 0
+
+        async def ainvoke(self, messages: list[Any]) -> FakeMessage:
+            seen_messages.append(list(messages))
+            calls = script[self.turn] if self.turn < len(script) else []
+            self.turn += 1
+            return FakeMessage(tool_calls=calls)
+
+    monkeypatch.setattr(planner_module, "get_planner", lambda: CapturingPlanner())
+
+    outcome = await planner_module.plan_with_llm(
+        "Split subject and background, then scale subject 2x", "canvas 1080x1080"
+    )
+
+    assert outcome.mode == "plan"
+    assert [step["tool"] for step in outcome.steps] == [
+        "decompose_layers",
+        "scale_layer",
+    ]
+    assert len(seen_messages) == 3
+    turn1_tool_msgs = [m for m in seen_messages[1] if isinstance(m, ToolMessage)]
+    assert len(turn1_tool_msgs) == 1
+    assert turn1_tool_msgs[0].tool_call_id == "call_1"
+    turn2_tool_msgs = [m for m in seen_messages[2] if isinstance(m, ToolMessage)]
+    assert [m.tool_call_id for m in turn2_tool_msgs] == ["call_1", "call_2", "call_3"]

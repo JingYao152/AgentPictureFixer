@@ -76,7 +76,7 @@
           "tool": "adjust_color",
           "params": {
             "layer_id": "layer_1",
-            "temperature": 0.3
+            "temperature": 0.2
           }
         }
       ],
@@ -106,7 +106,7 @@
         "tools": [],
         "require_confirmation": false
       },
-      "reply_fixture": "可以试试这几个方向：\n\n1. **提亮肤色与整体亮度**：让画面更干净、通透。  \n2. **增强对比度和色彩饱和度**：让照片更有层次、更醒目。  \n3. **轻微磨皮与背景虚化**：突出主体，让人像更有质感。"
+      "reply_fixture": "可以，我先给你 3 个可选方向：\n\n1. **提亮肤色 + 轻微磨皮**：让照片更干净、气色更好。  \n2. **增强对比和清晰度**：让人物和背景更突出，整体更有质感。  \n3. **重新裁剪/构图**：把主体放得更居中或更有氛围感。\n\n你选一个，我就可以按这个方向继续细化。"
     },
     {
       "case_id": "override-multi-to-react",
@@ -148,7 +148,7 @@
           "tool": "adjust_color",
           "params": {
             "layer_id": "layer_1",
-            "exposure": 0.25
+            "exposure": 0.2
           }
         }
       ],

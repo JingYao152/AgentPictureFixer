@@ -61,9 +61,8 @@
         {
           "tool": "adjust_color",
           "params": {
-            "layer_id": "layer_1",
-            "temperature": 0.35,
-            "saturation": 0.08
+            "layer_id": "active_layer",
+            "temperature": 0.35
           }
         }
       ],
@@ -93,16 +92,14 @@
       "fixture": [
         {
           "tool": "decompose_layers",
-          "params": {
-            "include_text": false
-          }
+          "params": {}
         },
         {
           "tool": "scale_layer",
           "params": {
             "layer_id": "active_layer",
-            "scale_x": 2.0,
-            "scale_y": 2.0
+            "scale_x": 2,
+            "scale_y": 2
           }
         }
       ],
@@ -126,8 +123,7 @@
           "tool": "adjust_color",
           "params": {
             "layer_id": "layer_2",
-            "exposure": 0.25,
-            "shadows": 0.15
+            "exposure": 0.2
           }
         }
       ],
@@ -161,8 +157,8 @@
         {
           "tool": "update_text_layer",
           "params": {
-            "font_size": 40,
-            "layer_id": "layer_2"
+            "layer_id": "layer_2",
+            "font_size": 48
           }
         }
       ],
@@ -195,7 +191,7 @@
         "terminal_status": "failed",
         "error": "instruction_unrecognized"
       },
-      "reply_fixture": "抱歉，为图片创作诗歌属于文本写作任务，不在我的图片编辑能力范围内，我无法直接帮你写诗。\n\n如果你的目标是让这张图带有诗句效果，我可以帮你做这些图片编辑操作，例如：\n\n1. 在画面上添加一个可编辑的文字层（把你提供的诗句排版上去，可选字号、颜色、位置）；\n2. 调整画面氛围（亮度、对比、色温、暗角等），让它更适合配诗；\n3. 替换或生成新的背景，营造诗意场景。\n\n把你想放置的诗句文本发给我，并说明想要的位置/风格，我就直接开始编辑。"
+      "reply_fixture": "抱歉，写诗这类文字创作不在我的能力范围内——我只能做图像与照片编辑相关的工作。\n\n不过如果你想让这张图「有诗意」，我可以帮你：\n\n1. 调整影调与色温（比如更柔和、更冷调的氛围感）；\n2. 在画面上添加一行文字（例如你自己写好的诗句）；\n3. 换背景或重打光，营造特定意境（如雾中、海边、黄昏）。\n\n告诉我你想要哪一种，我马上动手。"
     },
     {
       "case_id": "unsupported-resume",
@@ -209,7 +205,7 @@
         "terminal_status": "failed",
         "error": "instruction_unrecognized"
       },
-      "reply_fixture": "抱歉，我是一个图片与照片编辑助手，无法帮您撰写简历这类文档内容。如果您有图片相关的需求，例如裁剪、调色、图层管理、文字添加、背景替换或图像修复等，我很乐意为您提供帮助！"
+      "reply_fixture": "抱歉，撰写简历不属于我的能力范围。我是一名图像与照片编辑助手，可以帮你处理画布上的图片，例如裁剪、调色、图层管理、添加或替换文字、抠图、去除或替换背景、放大清晰度等。如果你有图片方面的需求，随时告诉我！"
     },
     {
       "case_id": "confirm-background-swap",
@@ -227,7 +223,7 @@
           "tool": "replace_background",
           "params": {
             "layer_id": "layer_1",
-            "prompt": "Sunny tropical beach background: soft white sand, turquoise ocean waves, gentle shoreline, a few palm trees, bright blue sky with light clouds, natural warm daylight, photorealistic, product-photography friendly with clean uncluttered space behind the subject"
+            "prompt": "Sunny tropical beach background: soft white sand, turquoise ocean waves, palm trees, bright blue sky with light clouds, natural daylight, product placed on the sand in the foreground, realistic photographic depth of field"
           }
         }
       ],
@@ -290,7 +286,6 @@
         {
           "tool": "upscale",
           "params": {
-            "layer_id": "layer_1",
             "scale": 4
           }
         }
@@ -358,7 +353,7 @@
           "tool": "adjust_color",
           "params": {
             "layer_id": "layer_1",
-            "temperature": 0.8
+            "temperature": 0.5
           }
         }
       ],
@@ -392,7 +387,7 @@
       "instruction": "这张图哪里需要调整？",
       "canvas_context": "canvas 1080x1080; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0)); active layer layer_1; selection=none; revision 0",
       "fixture": null,
-      "reply_fixture": "我这边目前只能读到画布的结构信息（1080×1080，单层 Base，无选区，未做过任何调整），但没有拿到可用于判断的图像内容细节，所以没法负责任地指出“哪一块偏暗/哪里色偏”。\n\n不过从常规修图角度看，可以优先检查这几类问题：\n\n1. **曝光与影调** — 高光是否溢出、暗部是否死黑、整体是否发灰（对比不足）。\n2. **白平衡** — 肤色或白色物体是否偏黄/偏蓝，需要冷暖校正。\n3. **构图与裁切** — 主体是否居中过多、边缘是否有杂物、天空/地面比例是否失衡。\n4. **背景干扰** — 是否有路人、电线、污渍等可擦除的元素。\n5. **清晰度与质感** — 主体边缘是否发软，是否需要锐化或局部提细节。\n\n你想让我先从哪个方向动手？比如：\n\n- **A. 调影调**：整体提亮 + 加对比（适合发灰、偏暗的片子）\n- **B. 校颜色**：调整色温/饱和度（适合偏色、颜色寡淡）\n- **C. 清背景 / 换背景**：去掉干扰物或替换场景\n\n告诉我一个，或者直接把想改的效果说出来，我就开始处理。",
+      "reply_fixture": "根据当前画布信息（1080×1080，单层基础图层，无选区），我可以从以下几个常见维度帮你诊断：\n\n**可能值得关注的方面：**\n\n1. **曝光/亮度** — 如果画面整体偏暗或过曝，可以调整曝光和高光/阴影。\n2. **对比度与清晰度** — 如果画面显得\"灰\"或不够通透，适当增加对比度和清晰度会有改善。\n3. **色温/色调** — 如果白平衡不准（偏黄或偏蓝），需要校正色温。\n4. **构图/裁剪** — 1080×1080 是正方形，如果主体偏移，可能需要微调裁剪。\n5. **背景处理** — 如果背景杂乱，可以考虑虚化、替换或抠图分离。\n\n---\n\n你想让我重点看哪个方面？或者你可以告诉我这张图的用途（比如社交媒体封面、产品图、人像等），我可以给出更有针对性的调整建议。",
       "expected": {
         "mode": "reply",
         "tools": [],
@@ -412,7 +407,7 @@
         "terminal_status": "failed",
         "error": "instruction_unrecognized"
       },
-      "reply_fixture": "抱歉，我只能协助图片编辑、修图、排版视觉设计等相关任务，不适合代写辞职信。"
+      "reply_fixture": "抱歉，我只能协助图片编辑、修图或画布相关的任务，无法帮你撰写辞职信。"
     },
     {
       "case_id": "single-revert-revision",
@@ -444,15 +439,14 @@
         {
           "tool": "select_region_by_prompt",
           "params": {
-            "prompt": "the pedestrian / person standing in the top-right corner of the image",
-            "layer_id": "layer_1"
+            "prompt": "the passerby / person standing in the top-right corner of the image"
           }
         },
         {
           "tool": "erase_selection",
           "params": {
             "layer_id": "layer_1",
-            "prompt": "the pedestrian standing in the top-right corner of the image"
+            "prompt": "passerby (person) in the top-right corner of the image"
           }
         }
       ],
@@ -473,7 +467,7 @@
       "instruction": "帮我把它弄得好看一点",
       "canvas_context": "canvas 1200x800; 1 layers bottom-to-top (layer_1=Base(base) pos=(0,0)); active layer layer_1; selection=none; revision 0",
       "fixture": null,
-      "reply_fixture": "可以。你想往哪个方向“好看一点”？我先给你 3 个常见方案：\n\n1. **更通透**：轻微提亮、增加对比和清晰度  \n2. **更温暖**：偏暖色调、降低冷感，适合人像/生活照  \n3. **更干净**：优化背景、去除杂物或换背景  \n\n你选一个，或者告诉我这张照片的主体是什么，我再按那个方向处理。",
+      "reply_fixture": "“好看一点”可以有很多方向，我想先确认你最想改哪一处，再动手，避免改偏。给你三个具体方案选一个（也可以自己描述）：\n\n1. **光影氛围**：整体提亮 + 加一点暖色调和柔光，让画面更通透、有质感（适合偏暗、发灰的照片）。\n2. **背景处理**：把背景虚化或替换成干净的场景，突出主体（适合背景杂乱的人像/产品图）。\n3. **构图与清晰度**：裁掉多余边缘、优化主体位置，并做轻度锐化提升细节。\n\n你选哪个？或者告诉我这张照片主要拍的是什么、想用在什么场合（比如头像、海报、朋友圈），我按你的目标来调。",
       "expected": {
         "mode": "reply",
         "tools": [],
@@ -490,7 +484,7 @@
           "tool": "replace_background",
           "params": {
             "layer_id": "layer_1",
-            "prompt": "A serene seaside beach scene: soft golden sand, gentle turquoise waves rolling onto the shore, clear blue sky with a few wispy clouds, warm sunlight, subtle sea haze on the horizon, photorealistic, natural depth of field, high resolution"
+            "prompt": "海边场景：柔和的沙滩、碧蓝海水与白色浪花，远处海平线清晰，晴朗天空带少量薄云，自然日光，浅景深虚化背景"
           }
         }
       ],
