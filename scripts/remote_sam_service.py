@@ -1,10 +1,11 @@
-"""Standalone remote SAM, Cutout & Real-ESRGAN ONNX inference microservice.
+"""Standalone remote SAM, Cutout, Real-ESRGAN, Inpaint & Relight CPU microservice.
 
 Deploys on a dedicated compute server (e.g. xlpr8) so development workstations
 (such as macOS laptops / Mac mini) do not load 500MB-1GB+ ONNX / rembg sessions
 into local RAM while preserving sub-20ms browser WebGPU hover segmentation and
-OpenAI-compatible `/images/segment`, `/images/remove-background`, and
-`/images/upscale` endpoints.
+OpenAI-compatible `/images/segment`, `/images/remove-background`,
+`/images/upscale`, `/images/edits`, and `/images/relight` endpoints with 0 MiB
+GPU VRAM usage.
 """
 
 from __future__ import annotations
@@ -749,6 +750,353 @@ def _upscale_b64_sync(image_data: bytes, scale: float) -> str:
     return base64.b64encode(upscaled_png).decode("ascii")
 
 
+def _extract_mask_array(mask_data: bytes, target_size: tuple[int, int]) -> np.ndarray:
+    """Decode a selection mask into a binary uint8 array at `target_size`.
+
+    Supports both white-RGB masks carrying selection in alpha (e.g. browser
+    masks or `normalize_mask_bytes`) and grayscale/opaque masks carrying
+    selection in luminance.
+
+    Args:
+        mask_data: Raw encoded mask image bytes.
+        target_size: Required `(width, height)` matching the source image.
+
+    Returns:
+        Binary `(H, W)` uint8 array with values `0` or `255`.
+
+    Raises:
+        ValueError: When mask bytes are invalid or exceed pixel safety limits.
+    """
+    try:
+        with Image.open(io.BytesIO(mask_data)) as opened:
+            mw, mh = opened.size
+            if mw <= 0 or mh <= 0 or mw * mh > MAX_IMAGE_PIXELS:
+                raise ValueError("Mask pixel dimensions exceed safety limit")
+            has_alpha = "A" in opened.getbands() or (
+                opened.mode == "P" and "transparency" in opened.info
+            )
+            if has_alpha:
+                rgba_mask = opened.convert("RGBA")
+                alpha_ch = rgba_mask.getchannel("A")
+                alpha_arr = np.asarray(alpha_ch, dtype=np.uint8)
+                mask_l = alpha_ch if int(alpha_arr.min()) < 255 else opened.convert("L")
+            else:
+                mask_l = opened.convert("L")
+    except (Image.DecompressionBombError, OSError) as exc:
+        raise ValueError("Invalid or unsupported mask image") from exc
+
+    if mask_l.size != target_size:
+        mask_l = mask_l.resize(target_size, resample=Image.Resampling.NEAREST)
+    raw = np.asarray(mask_l, dtype=np.uint8)
+    return np.where(raw > 16, np.uint8(255), np.uint8(0))
+
+
+def _inpaint_sync(image_data: bytes, mask_data: bytes, prompt: str = "") -> bytes:
+    """Inpaint a masked region on pure CPU with dilated OpenCV Telea & feathering.
+
+    Args:
+        image_data: Raw encoded source image bytes.
+        mask_data: Raw encoded mask bytes (alpha-channel or grayscale).
+        prompt: Optional text prompt retained for OpenAI contract parity.
+
+    Returns:
+        Inpainted PNG bytes preserving source dimensions and alpha presence.
+
+    Raises:
+        ValueError: When source image or mask is invalid or exceeds limits.
+    """
+    _ = prompt
+    try:
+        with Image.open(io.BytesIO(image_data)) as opened:
+            orig_w, orig_h = opened.size
+            if orig_w <= 0 or orig_h <= 0 or orig_w * orig_h > MAX_IMAGE_PIXELS:
+                raise ValueError("Image pixel dimensions exceed safety limit")
+            has_alpha = "A" in opened.getbands() or (
+                opened.mode == "P" and "transparency" in opened.info
+            )
+            rgba_or_rgb = opened.convert("RGBA" if has_alpha else "RGB")
+    except (Image.DecompressionBombError, OSError) as exc:
+        raise ValueError("Invalid or unsupported image") from exc
+
+    binary_mask = _extract_mask_array(mask_data, (orig_w, orig_h))
+    if int(np.count_nonzero(binary_mask)) == 0:
+        buf = io.BytesIO()
+        rgba_or_rgb.save(buf, format="PNG")
+        return buf.getvalue()
+
+    rgb_img = rgba_or_rgb.convert("RGB") if has_alpha else rgba_or_rgb
+    source_rgb = np.asarray(rgb_img, dtype=np.uint8)
+
+    kernel_size = max(3, min(31, (min(orig_w, orig_h) // 100) * 2 + 1))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
+    dilated = cv2.dilate(binary_mask, kernel, iterations=2)
+
+    coverage = float(np.count_nonzero(dilated)) / float(orig_w * orig_h)
+    long_edge = max(orig_w, orig_h)
+    scale = 1.0
+    if long_edge > 1024:
+        scale = min(scale, 1024.0 / long_edge)
+    if coverage > 0.25:
+        scale = min(scale, 0.5)
+    scale = max(0.25, scale)
+
+    if scale < 1.0:
+        small_w = max(1, round(orig_w * scale))
+        small_h = max(1, round(orig_h * scale))
+        small_rgb = cv2.resize(
+            source_rgb, (small_w, small_h), interpolation=cv2.INTER_AREA
+        )
+        small_mask = cv2.resize(
+            dilated, (small_w, small_h), interpolation=cv2.INTER_NEAREST
+        )
+        repaired_small = cv2.inpaint(small_rgb, small_mask, 5, cv2.INPAINT_TELEA)
+        repaired = cv2.resize(
+            repaired_small, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR
+        )
+    else:
+        repaired = cv2.inpaint(source_rgb, dilated, 5, cv2.INPAINT_TELEA)
+
+    feather = cv2.GaussianBlur(
+        dilated, (0, 0), sigmaX=max(2.0, min(orig_w, orig_h) / 200.0)
+    )
+    alpha = (feather.astype(np.float32) / 255.0)[..., None]
+    blended = np.clip(
+        repaired.astype(np.float32) * alpha
+        + source_rgb.astype(np.float32) * (1.0 - alpha)
+        + 0.5,
+        0.0,
+        255.0,
+    ).astype(np.uint8)
+
+    repaired_rgb = Image.fromarray(blended, mode="RGB")
+    if has_alpha:
+        out_img = repaired_rgb.convert("RGBA")
+        out_img.putalpha(rgba_or_rgb.getchannel("A"))
+    else:
+        out_img = repaired_rgb
+
+    buf = io.BytesIO()
+    out_img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _inpaint_b64_sync(image_data: bytes, mask_data: bytes, prompt: str = "") -> str:
+    """Inpaint an image and base64-encode the resulting PNG off the event loop.
+
+    Args:
+        image_data: Raw input image bytes.
+        mask_data: Raw mask image bytes.
+        prompt: Optional text prompt.
+
+    Returns:
+        Base64-encoded PNG string.
+    """
+    inpainted_png = _inpaint_sync(image_data, mask_data, prompt)
+    return base64.b64encode(inpainted_png).decode("ascii")
+
+
+def _build_lighting_field(width: int, height: int, prompt_lower: str) -> np.ndarray:
+    """Compute a normalized `[0, 1]` spatial illumination field from prompt cues.
+
+    Args:
+        width: Image width in pixels.
+        height: Image height in pixels.
+        prompt_lower: Lowercased lighting prompt.
+
+    Returns:
+        Float32 `(H, W)` array with illumination weights in `[0.0, 1.0]`.
+    """
+    xs = np.linspace(-1.0, 1.0, width, dtype=np.float32)
+    ys = np.linspace(-1.0, 1.0, height, dtype=np.float32)
+    xx, yy = np.meshgrid(xs, ys)
+
+    if any(
+        tok in prompt_lower
+        for tok in ("rim", "backlit", "backlight", "逆光", "轮廓光", "背光")
+    ):
+        dist = np.sqrt(xx * xx + yy * yy) / np.float32(1.4142135)
+        return np.clip((dist - np.float32(0.35)) / np.float32(0.65), 0.0, 1.0)
+
+    if any(
+        tok in prompt_lower
+        for tok in ("spot", "spotlight", "center", "studio", "聚光", "棚拍", "中心")
+    ):
+        dist = np.sqrt(xx * xx + (yy + np.float32(0.15)) ** 2) / np.float32(1.4142135)
+        return np.power(np.clip(np.float32(1.0) - dist, 0.0, 1.0), np.float32(1.3))
+
+    dx = 0
+    dy = 0
+    if any(tok in prompt_lower for tok in ("left", "左", "左侧", "左边")):
+        dx -= 1
+    if any(tok in prompt_lower for tok in ("right", "右", "右侧", "右边")):
+        dx += 1
+    if any(
+        tok in prompt_lower
+        for tok in ("top", "above", "overhead", "顶", "上方", "顶部", "天光")
+    ):
+        dy -= 1
+    if any(
+        tok in prompt_lower
+        for tok in ("bottom", "below", "under", "底", "下方", "底部")
+    ):
+        dy += 1
+
+    dx_f, dy_f = (-0.65, -0.55) if (dx == 0 and dy == 0) else (float(dx), float(dy))
+
+    norm = float(np.hypot(dx_f, dy_f))
+    dx_n = np.float32(dx_f / norm)
+    dy_n = np.float32(dy_f / norm)
+    return np.clip(
+        np.float32(0.5) + np.float32(0.5) * (xx * dx_n + yy * dy_n), 0.0, 1.0
+    )
+
+
+def _relight_sync(image_data: bytes, prompt: str) -> bytes:
+    """Apply pure-CPU directional gradient, color temperature, and tone relighting.
+
+    Args:
+        image_data: Raw encoded input image bytes.
+        prompt: Natural-language lighting description (English or Chinese).
+
+    Returns:
+        Relighted PNG bytes matching exact input dimensions and alpha presence.
+
+    Raises:
+        ValueError: When input image is invalid or exceeds pixel safety limits.
+    """
+    try:
+        with Image.open(io.BytesIO(image_data)) as opened:
+            orig_w, orig_h = opened.size
+            if orig_w <= 0 or orig_h <= 0 or orig_w * orig_h > MAX_IMAGE_PIXELS:
+                raise ValueError("Image pixel dimensions exceed safety limit")
+            has_alpha = "A" in opened.getbands() or (
+                opened.mode == "P" and "transparency" in opened.info
+            )
+            rgba_or_rgb = opened.convert("RGBA" if has_alpha else "RGB")
+    except (Image.DecompressionBombError, OSError) as exc:
+        raise ValueError("Invalid or unsupported image") from exc
+
+    rgb_img = rgba_or_rgb.convert("RGB") if has_alpha else rgba_or_rgb
+    rgb_f32 = np.asarray(rgb_img, dtype=np.float32) / np.float32(255.0)
+    text = (prompt or "").lower()
+
+    grad = _build_lighting_field(orig_w, orig_h, text)
+
+    exposure = np.float32(1.04)
+    contrast = np.float32(1.06)
+    grad_strength = np.float32(0.22)
+    if any(
+        tok in text
+        for tok in ("bright", "soft", "airy", "high-key", "亮", "柔光", "柔和", "明亮")
+    ):
+        exposure = np.float32(1.14)
+        contrast = np.float32(1.02)
+        grad_strength = np.float32(0.16)
+    if any(
+        tok in text
+        for tok in (
+            "dark",
+            "moody",
+            "low-key",
+            "dramatic",
+            "cinematic",
+            "shadow",
+            "暗",
+            "戏剧",
+            "暗调",
+            "电影",
+            "高对比",
+        )
+    ):
+        exposure = np.float32(0.88)
+        contrast = np.float32(1.22)
+        grad_strength = np.float32(0.34)
+
+    tint = np.array([0.015, 0.005, -0.01], dtype=np.float32)
+    if any(
+        tok in text
+        for tok in (
+            "warm",
+            "golden",
+            "sunset",
+            "amber",
+            "candle",
+            "暖",
+            "黄昏",
+            "日落",
+            "金色",
+            "夕阳",
+        )
+    ):
+        tint = np.array([0.09, 0.035, -0.075], dtype=np.float32)
+    elif any(
+        tok in text
+        for tok in (
+            "cool",
+            "cold",
+            "blue",
+            "cyan",
+            "moon",
+            "winter",
+            "冷",
+            "月光",
+            "蓝",
+            "青",
+            "清冷",
+        )
+    ):
+        tint = np.array([-0.065, 0.015, 0.095], dtype=np.float32)
+    elif any(
+        tok in text
+        for tok in ("neon", "cyber", "magenta", "purple", "霓虹", "赛博", "紫")
+    ):
+        tint = np.array([0.075, -0.035, 0.10], dtype=np.float32)
+
+    gain = exposure * (
+        np.float32(1.0) - grad_strength * np.float32(0.45) + grad_strength * grad
+    )
+    lit = rgb_f32 * gain[..., None]
+
+    luma = (
+        np.float32(0.2126) * rgb_f32[..., 0]
+        + np.float32(0.7152) * rgb_f32[..., 1]
+        + np.float32(0.0722) * rgb_f32[..., 2]
+    )
+    tint_weight = (np.float32(0.35) + np.float32(0.65) * grad) * (
+        np.float32(0.4) + np.float32(0.6) * luma
+    )
+    lit = lit + tint_weight[..., None] * tint
+    lit = (lit - np.float32(0.5)) * contrast + np.float32(0.5)
+    out_u8 = (np.clip(lit, 0.0, 1.0) * np.float32(255.0) + np.float32(0.5)).astype(
+        np.uint8
+    )
+
+    relighted_rgb = Image.fromarray(out_u8, mode="RGB")
+    if has_alpha:
+        out_img = relighted_rgb.convert("RGBA")
+        out_img.putalpha(rgba_or_rgb.getchannel("A"))
+    else:
+        out_img = relighted_rgb
+
+    buf = io.BytesIO()
+    out_img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _relight_b64_sync(image_data: bytes, prompt: str) -> str:
+    """Relight an image and base64-encode the resulting PNG off the event loop.
+
+    Args:
+        image_data: Raw input image bytes.
+        prompt: Lighting prompt.
+
+    Returns:
+        Base64-encoded PNG string.
+    """
+    relighted_png = _relight_sync(image_data, prompt)
+    return base64.b64encode(relighted_png).decode("ascii")
+
+
 class SegmentPoint(BaseModel):
     """Single click point prompt for `/images/segment`."""
 
@@ -778,6 +1126,23 @@ class UpscaleRequest(BaseModel):
 
     image: str
     scale: float = Field(default=2.0, gt=0.0, le=8.0)
+    model: str | None = None
+
+
+class InpaintRequest(BaseModel):
+    """OpenAI-compatible `/images/edits` request payload."""
+
+    image: str
+    mask: str
+    prompt: str = ""
+    model: str | None = None
+
+
+class RelightRequest(BaseModel):
+    """OpenAI-compatible `/images/relight` request payload."""
+
+    image: str
+    prompt: str = ""
     model: str | None = None
 
 
@@ -841,6 +1206,8 @@ async def health() -> dict[str, Any]:
         "decoder_loaded": _decoder_sess is not None,
         "upscaler_available": REALESRGAN_PATH.is_file(),
         "upscaler_loaded": _upscale_sess is not None,
+        "inpaint_available": True,
+        "relight_available": True,
         "onnx_threads": INTRA_THREADS,
         "max_concurrency": MAX_CONCURRENCY,
         "cached_embeddings": len(_raw_cache),
@@ -1043,3 +1410,72 @@ async def openai_compatible_upscale(payload: UpscaleRequest) -> dict[str, Any]:
             detail=str(exc) or "Invalid or unsupported image",
         ) from None
     return {"image": upscaled_b64}
+
+
+@app.post("/images/edits", dependencies=[Depends(verify_api_key)])
+async def openai_compatible_inpaint(payload: InpaintRequest) -> dict[str, Any]:
+    """Execute pure-CPU Telea inpainting (`OpenAICompatibleAdapter` contract).
+
+    Args:
+        payload: Base64/data-URI source image, selection mask, and optional prompt.
+
+    Returns:
+        Dictionary with base64 PNG `image`.
+
+    Raises:
+        HTTPException: 400 when image or mask bytes are invalid.
+    """
+    try:
+        image_bytes = await asyncio.to_thread(_decode_image_input, payload.image)
+        mask_bytes = await asyncio.to_thread(_decode_image_input, payload.mask)
+    except Exception:
+        logger.warning("Rejected invalid /images/edits payload", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image or mask data URI",
+        ) from None
+    try:
+        inpainted_b64 = await _run_inference(
+            _inpaint_b64_sync, image_bytes, mask_bytes, payload.prompt
+        )
+    except ValueError as exc:
+        logger.warning("Rejected invalid /images/edits image or mask", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc) or "Invalid or unsupported image or mask",
+        ) from None
+    return {"image": inpainted_b64}
+
+
+@app.post("/images/relight", dependencies=[Depends(verify_api_key)])
+async def openai_compatible_relight(payload: RelightRequest) -> dict[str, Any]:
+    """Execute pure-CPU prompt-guided relighting (`OpenAICompatibleAdapter` contract).
+
+    Args:
+        payload: Base64/data-URI source image and lighting prompt.
+
+    Returns:
+        Dictionary with base64 PNG `image`.
+
+    Raises:
+        HTTPException: 400 when image bytes are invalid.
+    """
+    try:
+        image_bytes = await asyncio.to_thread(_decode_image_input, payload.image)
+    except Exception:
+        logger.warning("Rejected invalid /images/relight payload", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image data URI",
+        ) from None
+    try:
+        relighted_b64 = await _run_inference(
+            _relight_b64_sync, image_bytes, payload.prompt
+        )
+    except ValueError as exc:
+        logger.warning("Rejected invalid /images/relight image", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc) or "Invalid or unsupported image",
+        ) from None
+    return {"image": relighted_b64}

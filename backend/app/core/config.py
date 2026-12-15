@@ -454,6 +454,8 @@ class Settings(BaseSettings):
                         VisionTask.SEGMENT,
                         VisionTask.REMOVE_BACKGROUND,
                         VisionTask.UPSCALE,
+                        VisionTask.INPAINT,
+                        VisionTask.RELIGHT,
                     ],
                     timeout_seconds=120,
                 )

@@ -227,3 +227,41 @@ def test_sam_remote_url_auto_registered_adapter_respects_priority_order() -> Non
     assert "remote-sam" in names
     assert "magpie" in names
     assert names.index("dashscope") < names.index("remote-sam") < names.index("magpie")
+
+
+def test_sam_remote_url_covers_inpaint_and_relight_without_dashscope_key() -> None:
+    """Without DashScope key, remote-sam still serves inpaint and relight."""
+    from app.core.config import ProviderConfig
+    from app.providers.adapters import build_adapters
+    from app.providers.tasks import VisionTask
+
+    nvidia = ProviderConfig(
+        name="nvidia",
+        base_url="https://ai.api.nvidia.com/v1",
+        model="black-forest-labs/flux.2-klein-4b",
+        api_key="nvapi-test",
+        priority=20,
+        protocol="nvidia-genai",
+        tasks=[VisionTask.GENERATE, VisionTask.OCR],
+    )
+    cfg = Settings(
+        provider_profile="budget",
+        dashscope_api_key=None,
+        sam_remote_url="http://198.51.100.10:18791",
+        sam_remote_api_key="sam-key",
+        openai_api_key=None,
+        openai_base_url="https://api.openai.com/v1",
+        cloud_providers=[nvidia],
+    )
+    adapters = build_adapters(cfg.image_providers())
+    by_name = {adapter.name: adapter for adapter in adapters}
+
+    assert "dashscope" not in by_name
+    assert "remote-sam" in by_name
+    assert {
+        VisionTask.SEGMENT,
+        VisionTask.REMOVE_BACKGROUND,
+        VisionTask.UPSCALE,
+        VisionTask.INPAINT,
+        VisionTask.RELIGHT,
+    }.issubset(by_name["remote-sam"].supported_tasks)

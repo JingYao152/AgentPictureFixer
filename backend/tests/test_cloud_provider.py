@@ -1815,3 +1815,118 @@ async def test_remote_sam_upscale_enforces_exact_dimensions_and_rgba() -> None:
     meta, _ = inspect_image_bytes(result.output)
     assert (meta.width, meta.height) == (48, 32)
     assert bool(meta.has_alpha) is True
+
+
+@pytest.mark.asyncio
+async def test_inpaint_and_relight_failover_from_dashscope_to_remote_sam() -> None:
+    """Inpaint and relight fail over from DashScope to remote-sam without mock."""
+    source = _png_bytes(32, 24)
+    mask = _png_bytes(32, 24)
+    inpainted = _png_bytes(32, 24)
+    relighted = _png_bytes(32, 24)
+
+    dashscope = OpenAICompatibleAdapter(
+        "dashscope",
+        "https://dashscope.aliyuncs.com",
+        "qwen-image-3.0-pro",
+        "ds-key",
+        tasks=frozenset({VisionTask.INPAINT, VisionTask.RELIGHT}),
+        max_retries=0,
+    )
+    dashscope.inpaint = AsyncMock(  # type: ignore[method-assign]
+        side_effect=AdapterError(SERVICE_ERROR)
+    )
+    dashscope.relight = AsyncMock(  # type: ignore[method-assign]
+        side_effect=AdapterError(SERVICE_ERROR)
+    )
+
+    seen_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/images/edits":
+            return httpx.Response(
+                200, json={"image": base64.b64encode(inpainted).decode("ascii")}
+            )
+        if request.url.path == "/images/relight":
+            return httpx.Response(
+                200, json={"image": base64.b64encode(relighted).decode("ascii")}
+            )
+        return httpx.Response(404)
+
+    remote_sam = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://198.51.100.10:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset({VisionTask.INPAINT, VisionTask.RELIGHT}),
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    provider = CloudAPIProvider(
+        adapters=[dashscope, remote_sam],
+        mode="hybrid",
+        strict=False,
+    )
+    inpaint_result = await provider.run_task(
+        VisionTask.INPAINT,
+        image_data=source,
+        mask_data=mask,
+        prompt="remove object",
+    )
+    relight_result = await provider.run_task(
+        VisionTask.RELIGHT,
+        image_data=source,
+        prompt="warm golden sunset from left",
+    )
+
+    assert inpaint_result.source == "cloud:remote-sam/remote-sam"
+    assert inpaint_result.fallback_reason is None
+    assert relight_result.source == "cloud:remote-sam/remote-sam"
+    assert relight_result.fallback_reason is None
+    assert seen_paths == ["/images/edits", "/images/relight"]
+
+
+@pytest.mark.asyncio
+async def test_composite_decompose_layers_uses_remote_sam_only_without_dashscope() -> (
+    None
+):
+    """Without DashScope, remote-sam composes decompose_layers without mock."""
+    source = _png_bytes(32, 24)
+    cutout = await _cutout(32, 24)
+    background = _png_bytes(32, 24)
+
+    remote_sam = OpenAICompatibleAdapter(
+        "remote-sam",
+        "http://198.51.100.10:18791",
+        "remote-sam",
+        "sam-key",
+        tasks=frozenset(
+            {
+                VisionTask.SEGMENT,
+                VisionTask.REMOVE_BACKGROUND,
+                VisionTask.UPSCALE,
+                VisionTask.INPAINT,
+                VisionTask.RELIGHT,
+            }
+        ),
+        cost_per_call=0.0,
+    )
+    remote_sam.remove_background = AsyncMock(return_value=cutout)  # type: ignore[method-assign]
+    remote_sam.inpaint = AsyncMock(return_value=background)  # type: ignore[method-assign]
+
+    provider = CloudAPIProvider(adapters=[remote_sam], mode="real")
+    caps = {row["task"]: row for row in provider.capabilities()}
+    assert caps["decompose_layers"]["providers"] == ["remote-sam"]
+    assert caps["decompose_layers"]["resolves_to_mock"] is False
+
+    result = await provider.run_task(VisionTask.DECOMPOSE_LAYERS, image_data=source)
+
+    assert isinstance(result.output, dict)
+    assert result.output["subject"] == cutout
+    assert result.output["background"] == background
+    assert (
+        result.source == "cloud:composite(remote-sam/remote-sam+remote-sam/remote-sam)"
+    )
+    assert result.fallback_reason is None
+    assert result.cost == pytest.approx(0.0)

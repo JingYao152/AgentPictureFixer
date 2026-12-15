@@ -214,8 +214,8 @@ async def test_capability_report_exposes_remote_sam_and_composite_decompose(
     assert response.status_code == status.HTTP_200_OK
     rows = {row["task"]: row for row in response.json()["tasks"]}
     assert rows["generate"]["providers"] == ["dashscope"]
-    assert rows["inpaint"]["providers"] == ["dashscope"]
-    assert rows["relight"]["providers"] == ["dashscope"]
+    assert rows["inpaint"]["providers"] == ["dashscope", "remote-sam"]
+    assert rows["relight"]["providers"] == ["dashscope", "remote-sam"]
     assert rows["segment"]["providers"] == ["remote-sam"]
     assert rows["remove_background"]["providers"] == ["remote-sam"]
     assert rows["upscale"]["providers"] == ["remote-sam"]
@@ -225,3 +225,58 @@ async def test_capability_report_exposes_remote_sam_and_composite_decompose(
     assert "dashscope-secret-key" not in response.text
     assert "sam-secret-key" not in response.text
     assert "172.16.170.135" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_capability_report_8_of_8_real_without_dashscope_or_local_cv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mac lite mode without DashScope keeps 8/8 real tasks via remote-sam + NIM."""
+    from app.core.config import ProviderConfig
+    from app.providers.tasks import VisionTask
+
+    nvidia = ProviderConfig(
+        name="nvidia",
+        base_url="https://ai.api.nvidia.com/v1",
+        model="black-forest-labs/flux.2-klein-4b",
+        api_key="nvapi-secret",
+        priority=20,
+        protocol="nvidia-genai",
+        tasks=[VisionTask.GENERATE, VisionTask.OCR],
+    )
+    monkeypatch.setattr(settings, "provider_profile", "budget")
+    monkeypatch.setattr(settings, "dashscope_api_key", None)
+    monkeypatch.setattr(settings, "sam_remote_url", "http://198.51.100.10:18791")
+    monkeypatch.setattr(settings, "sam_remote_api_key", "sam-secret-key")
+    monkeypatch.setattr(settings, "cloud_providers", [nvidia])
+    monkeypatch.setattr(settings, "openai_api_key", None)
+    monkeypatch.setattr(settings, "openai_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(
+        "app.providers.local_cv_adapter.local_cv_available", lambda: False
+    )
+    app.dependency_overrides[get_current_user] = lambda: MagicMock()
+    app.dependency_overrides[get_db_session] = _stub_user_settings_db
+
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.get("/api/providers/capabilities")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == status.HTTP_200_OK
+    rows = {row["task"]: row for row in response.json()["tasks"]}
+    assert len(rows) == len(VisionTask)
+    assert all(row["resolves_to_mock"] is False for row in rows.values())
+    assert rows["generate"]["providers"] == ["nvidia"]
+    assert rows["ocr"]["providers"] == ["nvidia"]
+    assert rows["segment"]["providers"] == ["remote-sam"]
+    assert rows["remove_background"]["providers"] == ["remote-sam"]
+    assert rows["upscale"]["providers"] == ["remote-sam"]
+    assert rows["inpaint"]["providers"] == ["remote-sam"]
+    assert rows["relight"]["providers"] == ["remote-sam"]
+    assert rows["decompose_layers"]["providers"] == ["remote-sam"]
+    assert "nvapi-secret" not in response.text
+    assert "sam-secret-key" not in response.text

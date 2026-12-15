@@ -172,9 +172,57 @@ def test_sam_remote_url_auto_registers_remote_sam_provider() -> None:
         VisionTask.SEGMENT,
         VisionTask.REMOVE_BACKGROUND,
         VisionTask.UPSCALE,
+        VisionTask.INPAINT,
+        VisionTask.RELIGHT,
     ]
     assert remote_sam.timeout_seconds == 120
     assert remote_sam.priority == 15
+
+
+def test_remote_sam_inpaint_relight_fall_back_after_cloud_providers() -> None:
+    """DashScope (priority=5) and FAL (priority=10) must precede remote-sam (15)."""
+    budget_settings = Settings(
+        provider_profile="budget",
+        dashscope_api_key="ds-key",
+        sam_remote_url="http://198.51.100.10:18791",
+        sam_remote_api_key="sam-key",
+        cloud_providers=[],
+    )
+    budget_adapters = build_adapters(budget_settings.image_providers())
+    budget_inpaint = [
+        adapter.name
+        for adapter in budget_adapters
+        if VisionTask.INPAINT in adapter.supported_tasks
+    ]
+    budget_relight = [
+        adapter.name
+        for adapter in budget_adapters
+        if VisionTask.RELIGHT in adapter.supported_tasks
+    ]
+    assert budget_inpaint == ["dashscope", "remote-sam"]
+    assert budget_relight[0] == "dashscope"
+    assert budget_relight[-1] == "remote-sam"
+
+    perf_settings = Settings(
+        provider_profile="performance",
+        fal_api_key="fal-key",
+        sam_remote_url="http://198.51.100.10:18791",
+        sam_remote_api_key="sam-key",
+        cloud_providers=[],
+    )
+    perf_adapters = build_adapters(perf_settings.image_providers())
+    perf_inpaint = [
+        adapter.name
+        for adapter in perf_adapters
+        if VisionTask.INPAINT in adapter.supported_tasks
+    ]
+    perf_relight = [
+        adapter.name
+        for adapter in perf_adapters
+        if VisionTask.RELIGHT in adapter.supported_tasks
+    ]
+    assert perf_inpaint == ["fal", "remote-sam"]
+    assert perf_relight == ["fal", "remote-sam"]
 
 
 def test_explicit_remote_sam_overrides_auto_registration() -> None:
